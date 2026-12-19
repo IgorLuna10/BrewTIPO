@@ -114,7 +114,7 @@ async function apiFetch(path, options = {}, responseSchema = null) {
   }
 
   const base = getApiBaseUrl();
-  const timeoutMs = options.timeoutMs ?? 30_000;
+  const timeoutMs = options.timeoutMs ?? 75_000;
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   const timer =
     controller && timeoutMs > 0
