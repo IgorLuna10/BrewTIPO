@@ -1,0 +1,172 @@
+{
+  "$defs": {
+    "BrewPhase": {
+      "description": "Pour-over procedural phase state machine.",
+      "enum": [
+        "setup",
+        "rinse",
+        "dose",
+        "bloom",
+        "pour_pulse",
+        "immersion_steep",
+        "swirl",
+        "drawdown",
+        "finished"
+      ],
+      "title": "BrewPhase",
+      "type": "string"
+    },
+    "PhaseSource": {
+      "description": "Origin of a process step timeline segment.",
+      "enum": [
+        "auto",
+        "user"
+      ],
+      "title": "PhaseSource",
+      "type": "string"
+    },
+    "PourPattern": {
+      "description": "Detected gooseneck stream trajectory relative to the dripper rim.",
+      "enum": [
+        "center",
+        "concentric",
+        "spiral",
+        "pulse",
+        "wall_bypass",
+        "none",
+        "unknown"
+      ],
+      "title": "PourPattern",
+      "type": "string"
+    },
+    "ProcessStep": {
+      "additionalProperties": false,
+      "description": "Continuous brewing phase segment with optional Phase 2 pouring mechanics.",
+      "properties": {
+        "avg_flow_gs": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Avg Flow Gs"
+        },
+        "avg_pour_height_cm": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Avg Pour Height Cm"
+        },
+        "end_s": {
+          "minimum": 0.0,
+          "title": "End S",
+          "type": "number"
+        },
+        "phase": {
+          "$ref": "#/$defs/BrewPhase"
+        },
+        "pour_pattern": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PourPattern"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "$ref": "#/$defs/PhaseSource",
+          "default": "user"
+        },
+        "start_s": {
+          "minimum": 0.0,
+          "title": "Start S",
+          "type": "number"
+        },
+        "swirl_detected": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Swirl Detected"
+        },
+        "valve_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ValveState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "water_added_g": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Water Added G"
+        }
+      },
+      "required": [
+        "phase",
+        "start_s",
+        "end_s"
+      ],
+      "title": "ProcessStep",
+      "type": "object"
+    },
+    "ValveState": {
+      "description": "Hario Switch valve state.",
+      "enum": [
+        "open",
+        "closed",
+        "unknown"
+      ],
+      "title": "ValveState",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Payload for ``PUT /api/brews/{id}/phases``.",
+  "properties": {
+    "process_steps": {
+      "items": {
+        "$ref": "#/$defs/ProcessStep"
+      },
+      "title": "Process Steps",
+      "type": "array"
+    }
+  },
+  "required": [
+    "process_steps"
+  ],
+  "title": "PhasesUpdatePayload",
+  "type": "object"
+}

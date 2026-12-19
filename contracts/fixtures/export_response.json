@@ -1,0 +1,11 @@
+{
+  "brew_id": "01JDX6K8M3Q4R5S6T7V8W9XYZA",
+  "export_dir": "BrewDataset/01JDX6K8M3Q4R5S6T7V8W9XYZA",
+  "exported_at": "2026-11-25T09:25:00Z",
+  "files": [
+    "brew_graph.json",
+    "sensory_log.json",
+    "video.mp4",
+    "bed_photo.jpg"
+  ]
+}

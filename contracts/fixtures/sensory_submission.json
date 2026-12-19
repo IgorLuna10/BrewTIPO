@@ -1,0 +1,28 @@
+{
+  "beverage_g": 212.0,
+  "blind": false,
+  "comments": "Slight dry finish, open the Switch 10 s earlier next time.",
+  "dataset_use": true,
+  "defects": {
+    "astringency": 1,
+    "bitterness": 0,
+    "scale": "0-3 intensity"
+  },
+  "flavor_notes": [
+    "bergamot",
+    "jasmine"
+  ],
+  "ratings": {
+    "acidity": 7,
+    "aftertaste": 6,
+    "body": null,
+    "clarity": 8,
+    "mouthfeel": 5,
+    "overall": 7,
+    "scale": "1-9 liking",
+    "sweetness": 7
+  },
+  "tasted_at": "2026-11-25T09:20:00+01:00",
+  "taster_id": "igor",
+  "tds_percent": 1.38
+}

@@ -1,0 +1,255 @@
+{
+  "$defs": {
+    "SensoryDefects": {
+      "additionalProperties": false,
+      "description": "Sensory defect intensities on a 0-to-3 scale.",
+      "properties": {
+        "astringency": {
+          "default": 0,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Astringency",
+          "type": "integer"
+        },
+        "bitterness": {
+          "default": 0,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Bitterness",
+          "type": "integer"
+        },
+        "scale": {
+          "const": "0-3 intensity",
+          "default": "0-3 intensity",
+          "title": "Scale",
+          "type": "string"
+        }
+      },
+      "title": "SensoryDefects",
+      "type": "object"
+    },
+    "SensoryRatings": {
+      "additionalProperties": false,
+      "description": "Tasting ratings supporting both SCA CVA 1-9 liking (v2.0) and 1-5 quick mobile scale (v2.2).",
+      "properties": {
+        "acidity": {
+          "maximum": 9,
+          "minimum": 1,
+          "title": "Acidity",
+          "type": "integer"
+        },
+        "aftertaste": {
+          "anyOf": [
+            {
+              "maximum": 9,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aftertaste"
+        },
+        "body": {
+          "anyOf": [
+            {
+              "maximum": 5,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Body"
+        },
+        "clarity": {
+          "anyOf": [
+            {
+              "maximum": 9,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clarity"
+        },
+        "mouthfeel": {
+          "anyOf": [
+            {
+              "maximum": 9,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mouthfeel"
+        },
+        "overall": {
+          "maximum": 9,
+          "minimum": 1,
+          "title": "Overall",
+          "type": "integer"
+        },
+        "scale": {
+          "default": "1-9 liking",
+          "enum": [
+            "1-9 liking",
+            "1-5 quick"
+          ],
+          "title": "Scale",
+          "type": "string"
+        },
+        "sweetness": {
+          "maximum": 9,
+          "minimum": 1,
+          "title": "Sweetness",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "acidity",
+        "sweetness",
+        "overall"
+      ],
+      "title": "SensoryRatings",
+      "type": "object"
+    },
+    "SensoryResult": {
+      "additionalProperties": false,
+      "description": "Measured beverage metrics plus server-computed extraction ratios.",
+      "properties": {
+        "beverage_g": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 5000.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Beverage G"
+        },
+        "brew_ratio": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 100.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Brew Ratio"
+        },
+        "extraction_yield_percent": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 45.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extraction Yield Percent"
+        },
+        "tds_percent": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 25.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tds Percent"
+        }
+      },
+      "title": "SensoryResult",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Top-level ``sensory_log.json`` v2.2 schema (backward-compatible with v2.0).",
+  "properties": {
+    "blind": {
+      "default": false,
+      "title": "Blind",
+      "type": "boolean"
+    },
+    "brew_id": {
+      "title": "Brew Id",
+      "type": "string"
+    },
+    "comments": {
+      "default": "",
+      "title": "Comments",
+      "type": "string"
+    },
+    "defects": {
+      "$ref": "#/$defs/SensoryDefects"
+    },
+    "flavor_notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Flavor Notes",
+      "type": "array"
+    },
+    "ratings": {
+      "$ref": "#/$defs/SensoryRatings"
+    },
+    "result": {
+      "$ref": "#/$defs/SensoryResult"
+    },
+    "schema_version": {
+      "default": "2.2",
+      "enum": [
+        "2.0",
+        "2.2"
+      ],
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "tasted_at": {
+      "format": "date-time",
+      "title": "Tasted At",
+      "type": "string"
+    },
+    "taster_id": {
+      "minLength": 1,
+      "title": "Taster Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "brew_id",
+    "taster_id",
+    "tasted_at",
+    "result",
+    "ratings",
+    "defects"
+  ],
+  "title": "SensoryLog",
+  "type": "object"
+}

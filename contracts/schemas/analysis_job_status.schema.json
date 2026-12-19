@@ -1,0 +1,67 @@
+{
+  "additionalProperties": false,
+  "description": "Job status returned by ``POST /api/brews/{id}/analyze`` and ``GET /api/jobs/{id}``.",
+  "properties": {
+    "brew_id": {
+      "title": "Brew Id",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error"
+    },
+    "job_id": {
+      "title": "Job Id",
+      "type": "string"
+    },
+    "progress": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Progress",
+      "type": "number"
+    },
+    "stage": {
+      "default": "",
+      "title": "Stage",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "queued",
+        "running",
+        "succeeded",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_id",
+    "brew_id",
+    "status",
+    "progress",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "AnalysisJobStatus",
+  "type": "object"
+}

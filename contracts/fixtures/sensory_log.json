@@ -1,0 +1,33 @@
+{
+  "blind": false,
+  "brew_id": "01JDX6K8M3Q4R5S6T7V8W9XYZA",
+  "comments": "Slight dry finish, open the Switch 10 s earlier next time.",
+  "defects": {
+    "astringency": 1,
+    "bitterness": 0,
+    "scale": "0-3 intensity"
+  },
+  "flavor_notes": [
+    "bergamot",
+    "jasmine"
+  ],
+  "ratings": {
+    "acidity": 7,
+    "aftertaste": 6,
+    "body": null,
+    "clarity": 8,
+    "mouthfeel": 5,
+    "overall": 7,
+    "scale": "1-9 liking",
+    "sweetness": 7
+  },
+  "result": {
+    "beverage_g": 212.0,
+    "brew_ratio": 16.67,
+    "extraction_yield_percent": 19.5,
+    "tds_percent": 1.38
+  },
+  "schema_version": "2.0",
+  "tasted_at": "2026-11-25T09:20:00+01:00",
+  "taster_id": "igor"
+}

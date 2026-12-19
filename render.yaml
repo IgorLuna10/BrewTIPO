@@ -1,0 +1,55 @@
+services:
+  - type: web
+    name: brewtipo-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: >-
+      pip install --upgrade pip
+      && pip install .
+      && python manage.py collectstatic --noinput
+      && python manage.py migrate --noinput
+    startCommand: >-
+      gunicorn config.wsgi:application
+      --bind 0.0.0.0:$PORT
+      --workers 1
+      --threads 4
+      --timeout 120
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.12"
+      - key: BREWTIPO_DEBUG
+        value: "false"
+      - key: BREWTIPO_TRUST_PROXY_HEADERS
+        value: "true"
+      - key: BREWTIPO_Q_SYNC
+        value: "true"
+      - key: BREWTIPO_SECRET_KEY
+        generateValue: true
+      - key: BREWTIPO_FRONTEND_URL
+        value: "https://brewtipo.netlify.app"
+      - key: BREWTIPO_CORS_ALLOWED_ORIGINS
+        value: "https://brewtipo.netlify.app"
+      - key: BREWTIPO_CSRF_TRUSTED_ORIGINS
+        value: "https://brewtipo.netlify.app"
+      - key: DATABASE_URL
+        sync: false
+      - key: BREWTIPO_SUPABASE_URL
+        sync: false
+      - key: BREWTIPO_SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: BREWTIPO_SUPABASE_STORAGE_BUCKET
+        value: "brewtipo-media"
+      - key: BREWTIPO_EMAIL_HOST
+        value: "smtp-relay.brevo.com"
+      - key: BREWTIPO_EMAIL_PORT
+        value: "587"
+      - key: BREWTIPO_EMAIL_USE_TLS
+        value: "true"
+      - key: BREWTIPO_EMAIL_USER
+        sync: false
+      - key: BREWTIPO_EMAIL_PASSWORD
+        sync: false
+      - key: BREWTIPO_FROM_EMAIL
+        sync: false

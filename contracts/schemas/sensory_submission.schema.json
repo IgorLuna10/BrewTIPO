@@ -1,0 +1,213 @@
+{
+  "$defs": {
+    "SensoryDefects": {
+      "additionalProperties": false,
+      "description": "Sensory defect intensities on a 0-to-3 scale.",
+      "properties": {
+        "astringency": {
+          "default": 0,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Astringency",
+          "type": "integer"
+        },
+        "bitterness": {
+          "default": 0,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Bitterness",
+          "type": "integer"
+        },
+        "scale": {
+          "const": "0-3 intensity",
+          "default": "0-3 intensity",
+          "title": "Scale",
+          "type": "string"
+        }
+      },
+      "title": "SensoryDefects",
+      "type": "object"
+    },
+    "SensoryRatings": {
+      "additionalProperties": false,
+      "description": "Tasting ratings supporting both SCA CVA 1-9 liking (v2.0) and 1-5 quick mobile scale (v2.2).",
+      "properties": {
+        "acidity": {
+          "maximum": 9,
+          "minimum": 1,
+          "title": "Acidity",
+          "type": "integer"
+        },
+        "aftertaste": {
+          "anyOf": [
+            {
+              "maximum": 9,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aftertaste"
+        },
+        "body": {
+          "anyOf": [
+            {
+              "maximum": 5,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Body"
+        },
+        "clarity": {
+          "anyOf": [
+            {
+              "maximum": 9,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clarity"
+        },
+        "mouthfeel": {
+          "anyOf": [
+            {
+              "maximum": 9,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mouthfeel"
+        },
+        "overall": {
+          "maximum": 9,
+          "minimum": 1,
+          "title": "Overall",
+          "type": "integer"
+        },
+        "scale": {
+          "default": "1-9 liking",
+          "enum": [
+            "1-9 liking",
+            "1-5 quick"
+          ],
+          "title": "Scale",
+          "type": "string"
+        },
+        "sweetness": {
+          "maximum": 9,
+          "minimum": 1,
+          "title": "Sweetness",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "acidity",
+        "sweetness",
+        "overall"
+      ],
+      "title": "SensoryRatings",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Client submission payload for ``PUT /api/brews/{id}/sensory`` (omits computed ratios).",
+  "properties": {
+    "beverage_g": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0.0,
+          "maximum": 5000.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Beverage G"
+    },
+    "blind": {
+      "default": false,
+      "title": "Blind",
+      "type": "boolean"
+    },
+    "comments": {
+      "default": "",
+      "title": "Comments",
+      "type": "string"
+    },
+    "dataset_use": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Dataset Use"
+    },
+    "defects": {
+      "$ref": "#/$defs/SensoryDefects"
+    },
+    "flavor_notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Flavor Notes",
+      "type": "array"
+    },
+    "ratings": {
+      "$ref": "#/$defs/SensoryRatings"
+    },
+    "tasted_at": {
+      "format": "date-time",
+      "title": "Tasted At",
+      "type": "string"
+    },
+    "taster_id": {
+      "minLength": 1,
+      "title": "Taster Id",
+      "type": "string"
+    },
+    "tds_percent": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0.0,
+          "maximum": 25.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tds Percent"
+    }
+  },
+  "required": [
+    "taster_id",
+    "tasted_at",
+    "ratings",
+    "defects"
+  ],
+  "title": "SensorySubmission",
+  "type": "object"
+}

@@ -1,0 +1,98 @@
+{
+  "$defs": {
+    "ObjectPromptItem": {
+      "additionalProperties": false,
+      "description": "Point (and optional normalized [x1, y1, x2, y2] box) prompts for one object.",
+      "properties": {
+        "box": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Box"
+        },
+        "frame": {
+          "minimum": 0,
+          "title": "Frame",
+          "type": "integer"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/PromptPoint"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array"
+        }
+      },
+      "required": [
+        "label",
+        "frame",
+        "points"
+      ],
+      "title": "ObjectPromptItem",
+      "type": "object"
+    },
+    "PromptPoint": {
+      "additionalProperties": false,
+      "description": "Normalized [0, 1] point prompt for SAM 2.1 initialization.",
+      "properties": {
+        "positive": {
+          "default": true,
+          "title": "Positive",
+          "type": "boolean"
+        },
+        "x": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "title": "PromptPoint",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Payload for ``PUT /api/brews/{id}/prompts``.",
+  "properties": {
+    "prompts": {
+      "items": {
+        "$ref": "#/$defs/ObjectPromptItem"
+      },
+      "minItems": 1,
+      "title": "Prompts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "prompts"
+  ],
+  "title": "PromptsUpdatePayload",
+  "type": "object"
+}

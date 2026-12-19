@@ -1,0 +1,167 @@
+{
+  "$defs": {
+    "DripperType": {
+      "description": "Supported specialty pour-over drippers.",
+      "enum": [
+        "v60",
+        "origami",
+        "hario_switch"
+      ],
+      "title": "DripperType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Compact summary item returned by ``GET /api/brews``.",
+  "properties": {
+    "analysis_error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Analysis Error"
+    },
+    "analysis_progress": {
+      "default": 0.0,
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Analysis Progress",
+      "type": "number"
+    },
+    "bean_summary": {
+      "default": "",
+      "title": "Bean Summary",
+      "type": "string"
+    },
+    "brew_id": {
+      "title": "Brew Id",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "dose_g": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Dose G"
+    },
+    "dripper": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DripperType"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "exported": {
+      "default": false,
+      "title": "Exported",
+      "type": "boolean"
+    },
+    "has_bed_photo": {
+      "default": false,
+      "title": "Has Bed Photo",
+      "type": "boolean"
+    },
+    "has_brew_note": {
+      "default": false,
+      "title": "Has Brew Note",
+      "type": "boolean"
+    },
+    "has_sensory": {
+      "default": false,
+      "title": "Has Sensory",
+      "type": "boolean"
+    },
+    "has_video": {
+      "default": false,
+      "title": "Has Video",
+      "type": "boolean"
+    },
+    "job_status": {
+      "default": "none",
+      "enum": [
+        "none",
+        "queued",
+        "running",
+        "succeeded",
+        "failed"
+      ],
+      "title": "Job Status",
+      "type": "string"
+    },
+    "label": {
+      "title": "Label",
+      "type": "string"
+    },
+    "overall_rating": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Overall Rating"
+    },
+    "overall_scale": {
+      "default": "1-9",
+      "enum": [
+        "1-5",
+        "1-9"
+      ],
+      "title": "Overall Scale",
+      "type": "string"
+    },
+    "total_brew_time_s": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Total Brew Time S"
+    },
+    "water_g": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Water G"
+    }
+  },
+  "required": [
+    "brew_id",
+    "label",
+    "created_at"
+  ],
+  "title": "BrewListItem",
+  "type": "object"
+}

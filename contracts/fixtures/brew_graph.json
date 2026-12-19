@@ -1,0 +1,233 @@
+{
+  "analysis": {
+    "k_points": 1,
+    "mode": "judge_free",
+    "n_samples": 8,
+    "pipeline_version": "0.1.0",
+    "tau": 0.8,
+    "tracker": "sam2.1_hiera_small"
+  },
+  "brew_id": "01JDX6K8M3Q4R5S6T7V8W9XYZA",
+  "brew_note": {
+    "bean_comparison": null,
+    "generated_by": "template",
+    "plan_vs_actual": [],
+    "suggestions": [
+      {
+        "action_patch": null,
+        "based_on": [
+          "astringency=1",
+          "dripper=Hario Switch"
+        ],
+        "chip_label": null,
+        "helpful": null,
+        "text": "Try opening the Switch 10 s earlier if dryness lingers in the finish."
+      },
+      {
+        "action_patch": null,
+        "based_on": [
+          "bloom_duration_s=40.0"
+        ],
+        "chip_label": null,
+        "helpful": null,
+        "text": "Keep the 40 s bloom duration steady for consistent degassing."
+      }
+    ],
+    "summary": "Hario Switch, cone filter, Fellow Stagg EKG. 40 s bloom, then 1 pour, drawdown ended at 02:35.",
+    "timeline": [
+      {
+        "detail": "First pour and bloom wait (40 s)",
+        "duration_s": 40.0,
+        "end_s": 52.0,
+        "event": "bloom",
+        "start_s": 12.0,
+        "tag": "measured"
+      },
+      {
+        "detail": "Main pour (33 s)",
+        "duration_s": 33.0,
+        "end_s": 85.0,
+        "event": "pour_2",
+        "start_s": 52.0,
+        "tag": "measured"
+      },
+      {
+        "detail": "Drawdown ended around 02:35",
+        "duration_s": null,
+        "end_s": 155.0,
+        "event": "drawdown_end",
+        "start_s": 155.0,
+        "tag": "estimated"
+      }
+    ]
+  },
+  "created_at": "2026-11-25T09:12:00+01:00",
+  "critique": null,
+  "detected_equipment": [
+    {
+      "category": "dripper",
+      "confidence": 0.92,
+      "label": "Hario Switch",
+      "source": "detected"
+    },
+    {
+      "category": "filter_shape",
+      "confidence": 0.89,
+      "label": "cone",
+      "source": "detected"
+    },
+    {
+      "category": "kettle",
+      "confidence": 0.87,
+      "label": "Fellow Stagg EKG",
+      "source": "detected"
+    }
+  ],
+  "keyframes": {
+    "bed_photo": "bed_photo.jpg",
+    "bloom_peak": null,
+    "mid_pour": null
+  },
+  "label": "2026-11-25 Switch #1",
+  "process_steps": [
+    {
+      "avg_flow_gs": null,
+      "avg_pour_height_cm": null,
+      "end_s": 52.0,
+      "phase": "bloom",
+      "pour_pattern": null,
+      "source": "user",
+      "start_s": 12.0,
+      "swirl_detected": null,
+      "valve_state": "closed",
+      "water_added_g": null
+    }
+  ],
+  "provenance": {
+    "audio_stripped": true,
+    "consent": {
+      "consented_at": "2026-11-25T09:20:00+01:00",
+      "dataset_use": true
+    },
+    "contains_non_commercial_media": false,
+    "models": [
+      {
+        "licence": "Apache-2.0",
+        "name": "sam2.1_hiera_small"
+      }
+    ],
+    "source": "user_capture"
+  },
+  "schema_version": "2.1",
+  "setup": {
+    "bean": {
+      "origin": "Ethiopia Guji",
+      "process": "washed",
+      "roast_date": "2026-11-10",
+      "roast_level": "light",
+      "roaster": "Example Roasters",
+      "variety": null
+    },
+    "hardware": {
+      "dripper": "hario_switch",
+      "filter": "cafec_abaca",
+      "filter_shape": "cone",
+      "grind_setting": "22 clicks",
+      "grinder": "comandante_c40",
+      "kettle": "fellow_stagg_ekg"
+    },
+    "recipe": {
+      "dose_g": 15.0,
+      "name": "Switch hybrid",
+      "steps": [
+        {
+          "at_s": 0.0,
+          "note": "bloom",
+          "target_g": 50.0,
+          "valve": "closed"
+        },
+        {
+          "at_s": 45.0,
+          "note": null,
+          "target_g": 250.0,
+          "valve": "closed"
+        },
+        {
+          "at_s": 120.0,
+          "note": "release",
+          "target_g": null,
+          "valve": "open"
+        }
+      ],
+      "water_g": 250.0,
+      "water_temp_c": 93.0
+    },
+    "water": {
+      "alkalinity_ppm": null,
+      "hardness_ppm": null,
+      "name": "Volvic",
+      "tds_ppm": 130.0
+    }
+  },
+  "state_graph": {
+    "nodes": [
+      {
+        "attributes": {
+          "valve": "closed"
+        },
+        "frame": 0,
+        "id": 0,
+        "name": "hario_switch_dripper"
+      },
+      {
+        "attributes": {},
+        "frame": 0,
+        "id": 1,
+        "name": "paper_filter"
+      },
+      {
+        "attributes": {
+          "valve": "closed"
+        },
+        "frame": 120,
+        "id": 2,
+        "name": "switch_with_filter"
+      }
+    ],
+    "relations": [],
+    "transformations": [
+      {
+        "action": "insert filter",
+        "frame": 120,
+        "judge_verified": false,
+        "post_ids": [
+          2
+        ],
+        "pre_ids": [
+          0,
+          1
+        ],
+        "score": 0.91,
+        "t_s": 4.0,
+        "type": "assembly"
+      }
+    ]
+  },
+  "telemetry": {
+    "columns": [
+      "t_s",
+      "weight_g",
+      "flow_gs",
+      "spout_height_cm"
+    ],
+    "file": null
+  },
+  "video": {
+    "analysis_fps": 10.0,
+    "file": "video.mp4",
+    "fps": 30.0,
+    "has_audio": false,
+    "height": 1080,
+    "width": 1920
+  }
+}

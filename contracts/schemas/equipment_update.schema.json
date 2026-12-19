@@ -1,0 +1,74 @@
+{
+  "$defs": {
+    "DetectedEquipmentItem": {
+      "additionalProperties": false,
+      "description": "Identified or user-corrected brewing equipment item.",
+      "properties": {
+        "category": {
+          "$ref": "#/$defs/EquipmentCategory"
+        },
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/EquipmentSource",
+          "default": "detected"
+        }
+      },
+      "required": [
+        "category",
+        "label",
+        "confidence"
+      ],
+      "title": "DetectedEquipmentItem",
+      "type": "object"
+    },
+    "EquipmentCategory": {
+      "description": "Detected or user-corrected coffee equipment categories.",
+      "enum": [
+        "dripper",
+        "filter_shape",
+        "kettle",
+        "scale",
+        "grinder",
+        "filter",
+        "other"
+      ],
+      "title": "EquipmentCategory",
+      "type": "string"
+    },
+    "EquipmentSource": {
+      "description": "Origin of an equipment classification item.",
+      "enum": [
+        "detected",
+        "user"
+      ],
+      "title": "EquipmentSource",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Payload for ``PUT /api/brews/{id}/equipment``.",
+  "properties": {
+    "detected_equipment": {
+      "items": {
+        "$ref": "#/$defs/DetectedEquipmentItem"
+      },
+      "title": "Detected Equipment",
+      "type": "array"
+    }
+  },
+  "required": [
+    "detected_equipment"
+  ],
+  "title": "EquipmentUpdatePayload",
+  "type": "object"
+}

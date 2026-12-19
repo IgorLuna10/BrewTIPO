@@ -1,0 +1,28 @@
+{
+  "additionalProperties": false,
+  "description": "Payload for ``PUT /api/brews/{id}/suggestions/feedback``.",
+  "properties": {
+    "helpful": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Helpful"
+    },
+    "index": {
+      "minimum": 0,
+      "title": "Index",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "index"
+  ],
+  "title": "SuggestionFeedbackPayload",
+  "type": "object"
+}

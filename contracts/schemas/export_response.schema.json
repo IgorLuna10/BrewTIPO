@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "description": "Response from ``POST /api/brews/{id}/export``.",
+  "properties": {
+    "brew_id": {
+      "title": "Brew Id",
+      "type": "string"
+    },
+    "export_dir": {
+      "title": "Export Dir",
+      "type": "string"
+    },
+    "exported_at": {
+      "format": "date-time",
+      "title": "Exported At",
+      "type": "string"
+    },
+    "files": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Files",
+      "type": "array"
+    }
+  },
+  "required": [
+    "brew_id",
+    "export_dir",
+    "files",
+    "exported_at"
+  ],
+  "title": "ExportResponse",
+  "type": "object"
+}
