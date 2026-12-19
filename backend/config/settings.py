@@ -201,6 +201,7 @@ BREWTIPO_VERIFICATION_RESEND_COOLDOWN_S = int(
     os.environ.get("BREWTIPO_VERIFICATION_RESEND_COOLDOWN_S", "60")
 )
 
+BREWTIPO_BREVO_API_KEY = os.environ.get("BREWTIPO_BREVO_API_KEY", "").strip()
 EMAIL_HOST = os.environ.get("BREWTIPO_EMAIL_HOST", "")
 EMAIL_PORT = int(os.environ.get("BREWTIPO_EMAIL_PORT", "587"))
 EMAIL_HOST_USER = os.environ.get("BREWTIPO_EMAIL_USER", "")
@@ -211,9 +212,13 @@ EMAIL_TIMEOUT = int(os.environ.get("BREWTIPO_EMAIL_TIMEOUT", "10"))
 DEFAULT_FROM_EMAIL = os.environ.get("BREWTIPO_FROM_EMAIL", "BrewTIPO <no-reply@brewtipo.app>")
 EMAIL_BACKEND = os.environ.get(
     "BREWTIPO_EMAIL_BACKEND",
-    "django.core.mail.backends.smtp.EmailBackend"
-    if EMAIL_HOST or not DEBUG
-    else "django.core.mail.backends.console.EmailBackend",
+    "brews.email_backends.BrevoApiEmailBackend"
+    if BREWTIPO_BREVO_API_KEY
+    else (
+        "django.core.mail.backends.smtp.EmailBackend"
+        if EMAIL_HOST or not DEBUG
+        else "django.core.mail.backends.console.EmailBackend"
+    ),
 )
 
 SESSION_COOKIE_HTTPONLY = True

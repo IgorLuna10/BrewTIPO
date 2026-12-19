@@ -51,9 +51,9 @@ Netlify hosts the static `web/` frontend only. To run BrewTIPO completely free w
    - In **Connect**, copy the **Session Pooler** PostgreSQL URI (port `5432`) for `DATABASE_URL`.
    - In **Storage**, create a **private** bucket named `brewtipo-media`.
    - In **Project Settings → API**, copy the Project URL (`BREWTIPO_SUPABASE_URL`) and `service_role` secret key (`BREWTIPO_SUPABASE_SERVICE_ROLE_KEY`).
-2. **Brevo (Verification Emails, 300/day free):**
+2. **Brevo (Verification Emails, 300/day free via HTTPS API):**
    - Create a free Brevo account and verify a sender email in **Senders & IP**.
-   - In **SMTP & API → SMTP**, copy your SMTP login (`BREWTIPO_EMAIL_USER`) and SMTP key (`BREWTIPO_EMAIL_PASSWORD`).
+   - In **SMTP & API → API Keys**, generate an API key (`xkeysib-...`) for `BREWTIPO_BREVO_API_KEY` (Render's free tier blocks outbound SMTP port 587, so BrewTIPO uses Brevo's HTTPS API over port 443).
 3. **Render (Django API, Free Web Service):**
    - Connect this repository to Render using [`render.yaml`](render.yaml) (or create a Python Web Service with root `backend/`).
    - Fill in the secret env vars listed in [`backend/.env.example`](backend/.env.example) (`BREWTIPO_ALLOWED_HOSTS` = your Render hostname, `DATABASE_URL`, Supabase keys, and Brevo SMTP credentials).

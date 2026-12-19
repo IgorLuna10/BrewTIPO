@@ -41,15 +41,7 @@ services:
         sync: false
       - key: BREWTIPO_SUPABASE_STORAGE_BUCKET
         value: "brewtipo-media"
-      - key: BREWTIPO_EMAIL_HOST
-        value: "smtp-relay.brevo.com"
-      - key: BREWTIPO_EMAIL_PORT
-        value: "587"
-      - key: BREWTIPO_EMAIL_USE_TLS
-        value: "true"
-      - key: BREWTIPO_EMAIL_USER
-        sync: false
-      - key: BREWTIPO_EMAIL_PASSWORD
+      - key: BREWTIPO_BREVO_API_KEY
         sync: false
       - key: BREWTIPO_FROM_EMAIL
         sync: false

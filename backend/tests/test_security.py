@@ -20,6 +20,7 @@ from django.test import Client
 from django.utils import timezone
 from PIL import Image
 
+from brews.email_backends import BREVO_API_URL, BrevoApiEmailBackend
 from brews.models import AnalysisJob, Brew, MediaAsset, UserAccount
 from brews.services import brew_service, storage_service
 from schema.api import AnalyzeRequest
@@ -765,3 +766,49 @@ def test_supabase_storage_upload_rehydrate_and_delete(
 
     storage_service.delete_files([rel])
     assert rel not in remote_store
+
+
+def test_brevo_api_email_backend_sends_html_and_text(
+    settings: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.core.mail import EmailMultiAlternatives
+
+    settings.BREWTIPO_BREVO_API_KEY = "xkeysib-test-key"
+    settings.DEFAULT_FROM_EMAIL = "BrewTIPO <verified@brewtipo.test>"
+
+    captured: dict[str, Any] = {}
+
+    class _FakeResp:
+        status = 201
+
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            del args
+
+    def _fake_urlopen(req: Any, timeout: int = 10) -> _FakeResp:
+        del timeout
+        captured["url"] = req.full_url
+        captured["api_key"] = req.get_header("Api-key")
+        captured["payload"] = json.loads((req.data or b"{}").decode("utf-8"))
+        return _FakeResp()
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+
+    msg = EmailMultiAlternatives(
+        subject="Verify your BrewTIPO email address",
+        body="Plain text link",
+        from_email="BrewTIPO <verified@brewtipo.test>",
+        to=["user@brewtipo.test"],
+    )
+    msg.attach_alternative("<p>HTML link</p>", "text/html")
+
+    backend = BrevoApiEmailBackend()
+    assert backend.send_messages([msg]) == 1
+    assert captured["url"] == BREVO_API_URL
+    assert captured["api_key"] == "xkeysib-test-key"
+    assert captured["payload"]["sender"] == {"name": "BrewTIPO", "email": "verified@brewtipo.test"}
+    assert captured["payload"]["to"] == [{"email": "user@brewtipo.test"}]
+    assert captured["payload"]["textContent"] == "Plain text link"
+    assert captured["payload"]["htmlContent"] == "<p>HTML link</p>"
