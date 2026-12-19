@@ -1000,7 +1000,7 @@ export default function NewBrewPage() {
       <div className="sticky-footer-bar mobile-sticky-only">
         <button
           type="button"
-          className="bt-btn red full"
+          className="bt-btn red white-text full"
           disabled={busy}
           onClick={handleStartRecord}
         >
@@ -1015,25 +1015,33 @@ export default function NewBrewPage() {
           style={{ display: "none" }}
           onChange={handleMobileLibraryFile}
         />
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => mobileFileInputRef.current?.click()}
+        <div
           style={{
-            display: "block",
-            width: "100%",
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: 10,
             marginTop: 10,
-            background: "transparent",
-            border: 0,
-            fontWeight: 700,
-            fontSize: 15,
-            textDecoration: "underline",
-            minHeight: 44,
-            cursor: "pointer",
           }}
         >
-          Upload from library instead
-        </button>
+          <button
+            type="button"
+            className="bt-btn sm yellow"
+            style={{ width: "100%" }}
+            disabled={busy}
+            onClick={() => mobileFileInputRef.current?.click()}
+          >
+            Upload video
+          </button>
+          <button
+            type="button"
+            className="bt-btn sm"
+            style={{ width: "100%" }}
+            disabled={busy}
+            onClick={handleSaveDraft}
+          >
+            Save draft
+          </button>
+        </div>
       </div>
     </div>
   );

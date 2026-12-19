@@ -37,7 +37,16 @@ from ninja import File, Form, NinjaAPI, Schema, Status
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
-from brews.auth import is_user_email_verified, local_auth
+from brews.auth import (
+    authenticate_bearer_header,
+    is_user_email_verified,
+    issue_auth_session_token,
+    issue_media_token,
+    local_auth,
+    local_media_auth,
+    revoke_all_user_auth_tokens,
+    revoke_request_auth_token,
+)
 from brews.models import AnalysisJob, Brew, MediaAsset, UserAccount
 from brews.services import brew_service, storage_service
 from brews.validators import MAX_PASSWORD_LENGTH
@@ -88,6 +97,8 @@ class SessionOut(Schema):
     verification_required: bool = False
     detail: str | None = None
     csrf_token: str
+    auth_token: str | None = None
+    media_token: str | None = None
 
 
 class MessageOut(Schema):
@@ -296,12 +307,17 @@ def _session_for_user(
     user: Any,
     *,
     detail: str | None = None,
+    auth_token: str | None = None,
+    token_id: int | None = None,
 ) -> SessionOut:
     account = UserAccount.objects.filter(user=user).first()
     email = (
         account.normalized_email if account is not None else (getattr(user, "email", "") or None)
     )
     verified = account.email_verified if account is not None else True
+    resolved_token_id = (
+        token_id if token_id is not None else getattr(request, "_brewtipo_auth_token_id", None)
+    )
     return SessionOut(
         authenticated=True,
         username=user.get_username(),
@@ -310,12 +326,20 @@ def _session_for_user(
         verification_required=False,
         detail=detail,
         csrf_token=get_token(request),
+        auth_token=auth_token,
+        media_token=issue_media_token(
+            user,
+            token_id=resolved_token_id if isinstance(resolved_token_id, int) else None,
+        ),
     )
 
 
 @api.get("/auth/session", auth=None, response=SessionOut)
 def auth_session(request: HttpRequest) -> SessionOut:
     token = get_token(request)
+    bearer_user = authenticate_bearer_header(request)
+    if bearer_user is not None:
+        return _session_for_user(request, bearer_user)
     if request.user.is_authenticated:
         if not is_user_email_verified(request.user):
             logout(request)
@@ -351,7 +375,13 @@ def auth_login(request: HttpRequest, payload: LoginIn) -> SessionOut:
                 defaults={"is_staff": False, "is_superuser": False},
             )
             login(request, user, backend=_AUTH_BACKEND)
-            return _session_for_user(request, user)
+            raw_token, token_record = issue_auth_session_token(user)
+            return _session_for_user(
+                request,
+                user,
+                auth_token=raw_token,
+                token_id=token_record.id,
+            )
         raise HttpError(401, "Invalid access token.")
 
     raw_email = (payload.email or "").strip().lower()
@@ -391,7 +421,13 @@ def auth_login(request: HttpRequest, payload: LoginIn) -> SessionOut:
         )
 
     login(request, user, backend=_AUTH_BACKEND)
-    return _session_for_user(request, user)
+    raw_token, token_record = issue_auth_session_token(user)
+    return _session_for_user(
+        request,
+        user,
+        auth_token=raw_token,
+        token_id=token_record.id,
+    )
 
 
 @api.post("/auth/register", auth=None, response={201: SessionOut})
@@ -511,10 +547,13 @@ def auth_verify_email(request: HttpRequest, payload: VerifyEmailIn) -> SessionOu
     )
 
     login(request, account.user, backend=_AUTH_BACKEND)
+    raw_session_token, token_record = issue_auth_session_token(account.user)
     return _session_for_user(
         request,
         account.user,
         detail="Email verified. You are now signed in.",
+        auth_token=raw_session_token,
+        token_id=token_record.id,
     )
 
 
@@ -594,11 +633,19 @@ def auth_change_password(request: HttpRequest, payload: ChangePasswordIn) -> Ses
     user.set_password(payload.new_password)
     user.save(update_fields=["password"])
     update_session_auth_hash(request, user)
-    return _session_for_user(request, user)
+    revoke_all_user_auth_tokens(user)
+    raw_token, token_record = issue_auth_session_token(user)
+    return _session_for_user(
+        request,
+        user,
+        auth_token=raw_token,
+        token_id=token_record.id,
+    )
 
 
 @api.post("/auth/logout", auth=local_auth, response=SessionOut)
 def auth_logout(request: HttpRequest) -> SessionOut:
+    revoke_request_auth_token(request)
     logout(request)
     return SessionOut(
         authenticated=False,
@@ -658,7 +705,7 @@ def upload_media_endpoint(
     return asset
 
 
-@api.get("/brews/{brew_id}/media/{kind}", auth=local_auth)
+@api.get("/brews/{brew_id}/media/{kind}", auth=local_media_auth)
 def get_media_endpoint(request: HttpRequest, brew_id: str, kind: str) -> HttpResponseBase:
     brew = _get_owned_brew(request, brew_id)
     asset = get_object_or_404(MediaAsset, brew=brew, kind=kind)
@@ -747,7 +794,7 @@ def delete_brew_endpoint(request: HttpRequest, brew_id: str) -> Status[None]:
     return Status(204, None)
 
 
-@api.get("/brews/{brew_id}/frames/{t}", auth=local_auth)
+@api.get("/brews/{brew_id}/frames/{t}", auth=local_media_auth)
 def get_frame_endpoint(request: HttpRequest, brew_id: str, t: float) -> HttpResponse:
     brew = _get_owned_brew(request, brew_id)
     asset = brew.media_assets.filter(kind="raw_video").first()

@@ -145,7 +145,7 @@ export default function CapturePage() {
           type="button"
           className="bt-icon-btn"
           aria-label="Close capture"
-          onClick={() => navigate("/")}
+          onClick={() => navigate(`/brews/${id}`)}
         >
           ✕
         </button>

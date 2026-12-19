@@ -812,3 +812,123 @@ def test_brevo_api_email_backend_sends_html_and_text(
     assert captured["payload"]["to"] == [{"email": "user@brewtipo.test"}]
     assert captured["payload"]["textContent"] == "Plain text link"
     assert captured["payload"]["htmlContent"] == "<p>HTML link</p>"
+
+
+@pytest.mark.django_db
+def test_cookieless_mobile_bearer_token_auth_media_token_and_revocation(
+    tmp_path: Path, settings: Any
+) -> None:
+    """Simulate iOS Safari ITP blocking all 3rd-party cookies across Netlify <-> Render."""
+    cache.clear()
+    mail.outbox.clear()
+    settings.MEDIA_ROOT = tmp_path / "media"
+
+    # Register & verify Alice
+    reg_client = Client()
+    _register_and_verify(
+        reg_client,
+        email="mobile.alice@brewtipo.test",
+        username="mobile_alice",
+        password="MobileStrongPassword123!",
+    )
+
+    # Fresh client simulates mobile login where response Set-Cookie headers are dropped by ITP
+    login_resp = Client().post(
+        "/api/auth/login",
+        data=json.dumps(
+            {"email": "mobile.alice@brewtipo.test", "password": "MobileStrongPassword123!"}
+        ),
+        content_type="application/json",
+    )
+    assert login_resp.status_code == 200
+    body = login_resp.json()
+    assert body["authenticated"] is True
+    auth_token = body["auth_token"]
+    media_token = body["media_token"]
+    assert auth_token and len(auth_token) >= 32
+    assert media_token
+
+    auth_hdr = {"HTTP_AUTHORIZATION": f"Bearer {auth_token}"}
+
+    # Every subsequent request uses a fresh cookie-less Client() with only Bearer header
+    sess = Client().get("/api/auth/session", **auth_hdr)
+    assert sess.status_code == 200
+    assert sess.json()["authenticated"] is True
+    assert sess.json()["username"] == "mobile_alice"
+    assert sess.json()["media_token"]
+
+    # Create a draft brew without cookies
+    created = Client().post(
+        "/api/brews",
+        data=json.dumps({"label": "Mobile Draft V60", "setup": {}}),
+        content_type="application/json",
+        **auth_hdr,
+    )
+    assert created.status_code == 201
+    brew_id = created.json()["brew_id"]
+
+    # Draft appears in list with has_video=False
+    listed = Client().get("/api/brews", **auth_hdr)
+    assert listed.status_code == 200
+    items = listed.json()
+    assert len(items) == 1
+    assert items[0]["brew_id"] == brew_id
+    assert items[0]["has_video"] is False
+
+    # Upload media to the draft later without cookies
+    upload = SimpleUploadedFile("bed.png", _png_bytes(), content_type="image/png")
+    media_resp = Client().post(
+        f"/api/brews/{brew_id}/media",
+        data={"kind": "bed_photo", "file": upload},
+        **auth_hdr,
+    )
+    assert media_resp.status_code == 200
+    media_url = media_resp.json()["url"]
+
+    # Media loads via ?mt=<media_token> with ZERO cookies and ZERO Authorization header
+    assert Client().get(media_url).status_code == 401
+    assert Client().get(f"{media_url}?mt={media_token}").status_code == 200
+
+    # Another user's media_token cannot read Alice's media
+    bob_session = _register_and_verify(
+        Client(),
+        email="mobile.bob@brewtipo.test",
+        username="mobile_bob",
+        password="BobStrongPassword456!",
+    )
+    bob_mt = bob_session["media_token"]
+    assert bob_mt
+    assert Client().get(f"{media_url}?mt={bob_mt}").status_code == 404
+
+    # Changing password rotates auth_token and revokes the old auth_token + media_token
+    pw_resp = Client().post(
+        "/api/auth/change-password",
+        data=json.dumps(
+            {
+                "current_password": "MobileStrongPassword123!",
+                "new_password": "RotatedMobilePassword789!",
+            }
+        ),
+        content_type="application/json",
+        **auth_hdr,
+    )
+    assert pw_resp.status_code == 200
+    new_auth_token = pw_resp.json()["auth_token"]
+    new_media_token = pw_resp.json()["media_token"]
+    assert new_auth_token and new_auth_token != auth_token
+
+    # Old tokens immediately fail
+    assert Client().get("/api/brews", **auth_hdr).status_code == 401
+    assert Client().get(f"{media_url}?mt={media_token}").status_code == 401
+
+    # New tokens work
+    new_auth_hdr = {"HTTP_AUTHORIZATION": f"Bearer {new_auth_token}"}
+    assert Client().get("/api/brews", **new_auth_hdr).status_code == 200
+    assert Client().get(f"{media_url}?mt={new_media_token}").status_code == 200
+
+    # Logout without cookies revokes BOTH new_auth_token and new_media_token
+    out = Client().post("/api/auth/logout", **new_auth_hdr)
+    assert out.status_code == 200
+    assert out.json()["authenticated"] is False
+    assert Client().get("/api/brews", **new_auth_hdr).status_code == 401
+    assert Client().get(f"{media_url}?mt={new_media_token}").status_code == 401

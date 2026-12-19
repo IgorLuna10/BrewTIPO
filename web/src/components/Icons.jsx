@@ -296,3 +296,22 @@ export function PlusCircleIcon({ size = 20, color = "currentColor" }) {
     </svg>
   );
 }
+
+export function UploadIcon({ size = 20, color = "currentColor" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 16V5M7.5 9.5L12 5L16.5 9.5" stroke={color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M5 17.5V19C5 19.6 5.4 20 6 20H18C18.6 20 19 19.6 19 19V17.5" stroke={color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function LogOutIcon({ size = 20, color = "currentColor" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M10 4H6C4.9 4 4 4.9 4 6V18C4 19.1 4.9 20 6 20H10" stroke={color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M15 8L19.5 12L15 16" stroke={color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M19 12H9.5" stroke={color} strokeWidth="2.4" strokeLinecap="round" />
+    </svg>
+  );
+}

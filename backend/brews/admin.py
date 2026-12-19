@@ -4,6 +4,7 @@ from django.contrib import admin
 
 from .models import (
     AnalysisJob,
+    AuthSessionToken,
     Brew,
     ExportRecord,
     GearProfile,
@@ -53,3 +54,9 @@ class UserAccountAdmin(admin.ModelAdmin):
     list_display = ("normalized_email", "user", "email_verified", "email_verified_at", "created_at")
     search_fields = ("normalized_email", "user__username")
     list_filter = ("email_verified",)
+
+
+@admin.register(AuthSessionToken)
+class AuthSessionTokenAdmin(admin.ModelAdmin):
+    list_display = ("user", "created_at", "last_used_at", "expires_at")
+    search_fields = ("user__username", "user__email")

@@ -340,6 +340,9 @@ export default function LoginPage({ onAuthenticated, onReplayWelcome }) {
                 type="email"
                 className="bt-input"
                 autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 inputMode="email"
                 placeholder="you@example.com"
                 value={email}

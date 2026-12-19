@@ -196,3 +196,27 @@ class UserAccount(models.Model):
     def __str__(self) -> str:
         status = "verified" if self.email_verified else "unverified"
         return f"{self.normalized_email} ({status})"
+
+
+class AuthSessionToken(models.Model):
+    """Per-user opaque bearer session token (stored hashed) for mobile & cross-site auth."""
+
+    if TYPE_CHECKING:
+        id: int
+        user_id: int
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="auth_tokens",
+    )
+    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"AuthSessionToken({self.user_id}, expires={self.expires_at.isoformat()})"

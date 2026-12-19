@@ -267,6 +267,53 @@ export function setDefaultDatasetConsent(val) {
   }
 }
 
+export const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
+
+export function isDraftBrew(brew) {
+  if (!brew) return false;
+  if (brew.job_status === "queued" || brew.job_status === "running" || brew.job_status === "succeeded") {
+    return false;
+  }
+  return !brew.has_video;
+}
+
+export function getBrewDestination(brew) {
+  if (!brew) return "/new";
+  if (brew.job_status === "queued" || brew.job_status === "running") {
+    return `/brews/${brew.brew_id}/progress`;
+  }
+  return `/brews/${brew.brew_id}`;
+}
+
+export function getBrewStatusBadge(brew) {
+  if (!brew) return { label: "Draft", shortLabel: "Draft", tone: "yellow" };
+  if (brew.job_status === "running") {
+    const pct = `${Math.round((brew.analysis_progress || 0) * 100)}%`;
+    return { label: pct, shortLabel: pct, tone: "cobalt" };
+  }
+  if (brew.job_status === "queued") {
+    return { label: "Queued", shortLabel: "Queued", tone: "cobalt" };
+  }
+  if (brew.job_status === "failed") {
+    return { label: "Retry", shortLabel: "Retry", tone: "red" };
+  }
+  if (isDraftBrew(brew)) {
+    return { label: "Draft · No video", shortLabel: "Add video", tone: "yellow" };
+  }
+  const rating5 = ratingOutOfFive(brew.overall_rating, brew.overall_scale);
+  if (rating5 != null) {
+    const text = `${rating5} / 5`;
+    return { label: text, shortLabel: text, tone: "" };
+  }
+  if (!brew.has_sensory) {
+    return { label: "Taste it", shortLabel: "Taste it", tone: "sky" };
+  }
+  if (brew.job_status === "succeeded") {
+    return { label: "Analyzed", shortLabel: "Analyzed", tone: "mint" };
+  }
+  return { label: "Ready", shortLabel: "Ready", tone: "mint" };
+}
+
 export function parseClicksFromSetting(grindSetting) {
   if (!grindSetting) return 22;
   const m = String(grindSetting).match(/\d+/);

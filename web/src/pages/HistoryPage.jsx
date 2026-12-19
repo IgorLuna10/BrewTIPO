@@ -5,11 +5,14 @@ import { SearchIcon } from "../components/Icons.jsx";
 import {
   dripperLabel,
   formatDuration,
-  ratingOutOfFive,
+  getBrewDestination,
+  getBrewStatusBadge,
+  isDraftBrew,
 } from "../utils/brewHelpers.js";
 
 const FILTERS = [
   { id: "all", label: "All" },
+  { id: "drafts", label: "Drafts" },
   { id: "v60", label: "V60" },
   { id: "origami", label: "Origami" },
   { id: "hario_switch", label: "Switch" },
@@ -37,11 +40,16 @@ function dateParts(iso) {
   };
 }
 
+const VALID_FILTERS = new Set(FILTERS.map((f) => f.id));
+
 export default function HistoryPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [brews, setBrews] = useState([]);
   const [query, setQuery] = useState(() => searchParams.get("q") || "");
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState(() => {
+    const initial = searchParams.get("filter") || "all";
+    return VALID_FILTERS.has(initial) ? initial : "all";
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -62,16 +70,37 @@ export default function HistoryPage() {
     };
   }, []);
 
+  const draftCount = useMemo(() => brews.filter(isDraftBrew).length, [brews]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return brews.filter((b) => {
-      if (filter === "needs_taste" && b.has_sensory) return false;
-      if (filter !== "all" && filter !== "needs_taste" && b.dripper !== filter) return false;
+      if (filter === "drafts" && !isDraftBrew(b)) return false;
+      if (filter === "needs_taste" && (isDraftBrew(b) || b.has_sensory)) return false;
+      if (
+        filter !== "all" &&
+        filter !== "drafts" &&
+        filter !== "needs_taste" &&
+        b.dripper !== filter
+      ) {
+        return false;
+      }
       if (!q) return true;
       const hay = `${b.label} ${b.bean_summary} ${dripperLabel(b.dripper)}`.toLowerCase();
       return hay.includes(q);
     });
   }, [brews, query, filter]);
+
+  function handleSelectFilter(nextId) {
+    setFilter(nextId);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextId === "all") {
+      nextParams.delete("filter");
+    } else {
+      nextParams.set("filter", nextId);
+    }
+    setSearchParams(nextParams, { replace: true });
+  }
 
   const grouped = useMemo(() => {
     const map = new Map();
@@ -125,14 +154,16 @@ export default function HistoryPage() {
         <div className="h-scroll" style={{ marginBottom: 18 }}>
           {FILTERS.map((f) => {
             const active = filter === f.id;
+            const chipLabel =
+              f.id === "drafts" && draftCount > 0 ? `${f.label} (${draftCount})` : f.label;
             return (
               <button
                 key={f.id}
                 type="button"
                 className={`bt-pill tap ${active ? "yellow" : ""}`}
-                onClick={() => setFilter(f.id)}
+                onClick={() => handleSelectFilter(f.id)}
               >
-                {f.label}
+                {chipLabel}
               </button>
             );
           })}
@@ -164,14 +195,8 @@ export default function HistoryPage() {
                 const { day, mon } = dateParts(b.created_at);
                 const bg = DATE_TILE_COLORS[idx % DATE_TILE_COLORS.length];
                 const isRed = bg === "var(--red)";
-                const rating5 = ratingOutOfFive(b.overall_rating, b.overall_scale);
-                const isRunning = b.job_status === "running" || b.job_status === "queued";
-                const needsTaste = !isRunning && !b.has_sensory;
-                const dest = isRunning
-                  ? `/brews/${b.brew_id}/progress`
-                  : needsTaste
-                    ? `/brews/${b.brew_id}/taste`
-                    : `/brews/${b.brew_id}`;
+                const badge = getBrewStatusBadge(b);
+                const dest = getBrewDestination(b);
 
                 return (
                   <Link
@@ -212,19 +237,13 @@ export default function HistoryPage() {
                           : ""}
                         {b.total_brew_time_s != null
                           ? ` · ${formatDuration(b.total_brew_time_s)}`
-                          : ""}
+                          : isDraftBrew(b)
+                            ? " · Waiting for video"
+                            : ""}
                       </div>
                     </div>
 
-                    {isRunning ? (
-                      <span className="bt-pill cobalt">
-                        {Math.round(b.analysis_progress * 100)}%
-                      </span>
-                    ) : rating5 != null ? (
-                      <span className="bt-pill">{rating5} / 5</span>
-                    ) : (
-                      <span className="bt-pill yellow">Taste it</span>
-                    )}
+                    <span className={`bt-pill ${badge.tone}`}>{badge.shortLabel}</span>
                   </Link>
                 );
               })}

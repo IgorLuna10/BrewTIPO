@@ -4,20 +4,26 @@ import {
   deleteBrew,
   exportBrew,
   getBrew,
-  resolveApiUrl,
+  resolveMediaUrl,
   saveEquipment,
   savePhases,
   saveSuggestionFeedback,
   startAnalysis,
   uploadBrewMedia,
 } from "../api/client.js";
-import { ArrowLeftIcon, ArrowRightIcon } from "../components/Icons.jsx";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CameraIcon,
+  UploadIcon,
+} from "../components/Icons.jsx";
 import PhaseEditor from "../components/PhaseEditor.jsx";
 import StateGraphTimeline from "../components/StateGraphTimeline.jsx";
 import {
   dripperLabel,
   formatDuration,
   formatRatio,
+  MAX_VIDEO_BYTES,
 } from "../utils/brewHelpers.js";
 
 const PHASE_COLORS = {
@@ -70,10 +76,12 @@ export default function BrewPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const videoRef = useRef(null);
+  const videoInputRef = useRef(null);
   const bedInputRef = useRef(null);
 
   const [brew, setBrew] = useState(null);
   const [videoMode, setVideoMode] = useState("overlay");
+  const [dragActive, setDragActive] = useState(false);
   const [currentTimeS, setCurrentTimeS] = useState(0);
   const [durationS, setDurationS] = useState(0);
   const [showLabTools, setShowLabTools] = useState(false);
@@ -147,6 +155,33 @@ export default function BrewPage() {
     }
   }
 
+  function handleVideoFileSelected(file) {
+    if (!file) return;
+    if (file.size > MAX_VIDEO_BYTES) {
+      setError("Video is larger than the 500 MB limit. Please trim or compress it first.");
+      return;
+    }
+    setError("");
+    navigate(`/brews/${id}/progress`, {
+      state: { pendingFile: file, brewLabel: brew?.label },
+    });
+  }
+
+  function handleVideoInputChange(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    handleVideoFileSelected(file);
+  }
+
+  function handleVideoDrop(event) {
+    event.preventDefault();
+    setDragActive(false);
+    const file = event.dataTransfer?.files?.[0];
+    if (file) {
+      handleVideoFileSelected(file);
+    }
+  }
+
   async function handleSuggestionFeedback(index, helpful) {
     try {
       const updatedNote = await saveSuggestionFeedback(id, index, helpful);
@@ -211,7 +246,7 @@ export default function BrewPage() {
   const rawMedia = brew.media.find((m) => m.kind === "raw_video");
   const overlayMedia = brew.media.find((m) => m.kind === "overlay_video");
   const bedMedia = brew.media.find((m) => m.kind === "bed_photo");
-  const activeVideoUrl = resolveApiUrl(
+  const activeVideoUrl = resolveMediaUrl(
     videoMode === "overlay" && overlayMedia ? overlayMedia.url : rawMedia?.url,
   );
 
@@ -296,7 +331,11 @@ export default function BrewPage() {
           >
             {brew.latest_job?.status === "succeeded"
               ? "Analyzed"
-              : brew.latest_job?.status || "Draft"}
+              : brew.latest_job?.status
+                ? brew.latest_job.status
+                : rawMedia
+                  ? "Uploaded"
+                  : "Draft · No video"}
           </span>
         </header>
 
@@ -313,6 +352,13 @@ export default function BrewPage() {
           <div>
             {/* Dark Video Player Card */}
             <section className="bt-card dark" style={{ padding: 12, marginBottom: 14 }}>
+              <input
+                ref={videoInputRef}
+                type="file"
+                accept="video/*"
+                style={{ display: "none" }}
+                onChange={handleVideoInputChange}
+              />
           <div
             style={{
               display: "flex",
@@ -381,16 +427,68 @@ export default function BrewPage() {
             </>
           ) : (
             <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragEnter={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={handleVideoDrop}
               style={{
-                padding: "36px 16px",
+                padding: "28px 16px",
                 textAlign: "center",
-                border: "2px dashed rgba(255,251,241,0.35)",
+                border: dragActive
+                  ? "2.5px dashed var(--yellow)"
+                  : "2px dashed rgba(255,251,241,0.45)",
                 borderRadius: 12,
+                background: dragActive ? "rgba(255, 210, 63, 0.14)" : "rgba(255, 251, 241, 0.04)",
                 color: "#F6EEDC",
-                fontSize: 14,
+                transition: "background 0.14s ease, border-color 0.14s ease",
               }}
             >
-              No brew video uploaded yet.
+              <div
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: 52,
+                  height: 52,
+                  borderRadius: 14,
+                  background: "var(--yellow)",
+                  color: "var(--ink)",
+                  border: "2.5px solid var(--ink)",
+                  marginBottom: 10,
+                }}
+              >
+                <UploadIcon size={24} color="#16140F" />
+              </div>
+              <div className="font-display" style={{ fontSize: 18, color: "#FFFFFF", marginBottom: 6 }}>
+                Add a brew video
+              </div>
+              <p style={{ margin: "0 auto 16px", fontSize: 13.5, color: "rgba(246,238,220,0.88)", maxWidth: 320 }}>
+                Upload an MP4, MOV, or WebM (up to 500 MB) or record now. Audio is removed automatically.
+              </p>
+              <div style={{ display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="bt-btn sm yellow"
+                  onClick={() => videoInputRef.current?.click()}
+                >
+                  <UploadIcon size={16} />
+                  <span>Upload video</span>
+                </button>
+                <Link
+                  to={`/brews/${id}/capture`}
+                  state={{ brewLabel: brew.label }}
+                  className="bt-btn sm"
+                >
+                  <CameraIcon size={16} />
+                  <span>Record brew</span>
+                </Link>
+              </div>
             </div>
           )}
 
@@ -612,10 +710,24 @@ export default function BrewPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 14 }}>
             {/* Action buttons */}
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="bt-btn sm yellow"
+                onClick={() => videoInputRef.current?.click()}
+              >
+                <UploadIcon size={15} />
+                <span>{rawMedia ? "Replace video" : "Upload video"}</span>
+              </button>
               <Link to={`/brews/${id}/prompt`} className="bt-btn sm">
                 Edit SAM prompts
               </Link>
-              <button type="button" className="bt-btn sm yellow" onClick={handleReanalyze}>
+              <button
+                type="button"
+                className="bt-btn sm yellow"
+                disabled={!rawMedia}
+                title={rawMedia ? "Run vision analysis again" : "Upload a video first"}
+                onClick={handleReanalyze}
+              >
                 Re-analyze
               </button>
               <button
@@ -680,7 +792,7 @@ export default function BrewPage() {
               </div>
               {bedMedia ? (
                 <img
-                  src={resolveApiUrl(bedMedia.url)}
+                  src={resolveMediaUrl(bedMedia.url)}
                   alt="Spent coffee bed"
                   style={{ width: "100%", maxHeight: 240, objectFit: "cover", borderRadius: 12, border: "2px solid var(--ink)" }}
                 />
@@ -711,12 +823,29 @@ export default function BrewPage() {
         </div>
       </div>
 
-      {/* Sticky Bottom CTA: Taste It (Mobile Only) */}
+      {/* Sticky Bottom CTA (Mobile Only) */}
       <div className="sticky-footer-bar mobile-sticky-only">
-        <Link to={`/brews/${id}/taste`} className="bt-btn red full">
-          <span>{brew.sensory ? "Edit tasting" : "Taste it"}</span>
-          <ArrowRightIcon size={20} />
-        </Link>
+        {!rawMedia ? (
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <button
+              type="button"
+              className="bt-btn yellow full"
+              onClick={() => videoInputRef.current?.click()}
+            >
+              <UploadIcon size={18} />
+              <span>Upload video</span>
+            </button>
+            <Link to={`/brews/${id}/taste`} className="bt-btn red white-text full">
+              <span>{brew.sensory ? "Edit tasting" : "Taste it"}</span>
+              <ArrowRightIcon size={18} />
+            </Link>
+          </div>
+        ) : (
+          <Link to={`/brews/${id}/taste`} className="bt-btn red white-text full">
+            <span>{brew.sensory ? "Edit tasting" : "Taste it"}</span>
+            <ArrowRightIcon size={20} />
+          </Link>
+        )}
       </div>
     </div>
   );

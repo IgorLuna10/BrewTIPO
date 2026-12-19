@@ -5,15 +5,18 @@ import {
   ArrowRightIcon,
   CompactPourIcon,
   CupRatingIcon,
+  LogOutIcon,
   PlayIcon,
   SearchIcon,
-  SlidersIcon,
+  UploadIcon,
 } from "../components/Icons.jsx";
 import {
   computeDashboardStats,
   dripperLabel,
   formatDuration,
-  ratingOutOfFive,
+  getBrewDestination,
+  getBrewStatusBadge,
+  isDraftBrew,
 } from "../utils/brewHelpers.js";
 
 const ROW_BADGE_COLORS = ["var(--yellow)", "var(--sky)", "var(--mint)"];
@@ -31,32 +34,24 @@ function dayOfMonth(iso) {
   return Number.isNaN(dt.getTime()) ? "—" : String(dt.getDate());
 }
 
-function brewStatusMeta(brew) {
-  if (!brew) return { label: "Draft", tone: "yellow" };
-  if (brew.job_status === "succeeded") return { label: "Analyzed", tone: "mint" };
-  if (brew.job_status === "running") {
-    return { label: `${Math.round(brew.analysis_progress * 100)}%`, tone: "cobalt" };
-  }
-  if (brew.job_status === "queued") return { label: "Queued", tone: "cobalt" };
-  if (brew.job_status === "failed") return { label: "Retry", tone: "red" };
-  return { label: "New", tone: "yellow" };
-}
-
-function brewDestination(brew) {
-  if (!brew) return "/new";
-  if (brew.job_status === "queued" || brew.job_status === "running") {
-    return `/brews/${brew.brew_id}/progress`;
-  }
-  return `/brews/${brew.brew_id}`;
-}
-
-export default function HomePage() {
+export default function HomePage({ onSignOut }) {
   const navigate = useNavigate();
   const [brews, setBrews] = useState([]);
   const [latestDetail, setLatestDetail] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [signingOut, setSigningOut] = useState(false);
+
+  async function handleQuickSignOut() {
+    if (!onSignOut || signingOut) return;
+    setSigningOut(true);
+    try {
+      await onSignOut();
+    } finally {
+      setSigningOut(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -86,7 +81,9 @@ export default function HomePage() {
   }, []);
 
   const stats = useMemo(() => computeDashboardStats(brews), [brews]);
+  const draftBrews = useMemo(() => brews.filter(isDraftBrew), [brews]);
   const recentBrew = brews[0] || null;
+  const mobileRecentBrews = useMemo(() => brews.slice(0, 3), [brews]);
   const filledCups = stats.avgTaste5 != null ? Math.round(stats.avgTaste5) : 0;
 
   const desktopRecentRows = useMemo(() => {
@@ -129,7 +126,8 @@ export default function HomePage() {
     navigate("/new");
   }
 
-  const latestStatus = brewStatusMeta(recentBrew);
+  const latestStatus = getBrewStatusBadge(recentBrew);
+  const latestIsDraft = isDraftBrew(recentBrew);
 
   return (
     <div className="page-scroll">
@@ -146,14 +144,19 @@ export default function HomePage() {
               BrewTIPO
             </h1>
           </div>
-          <button
-            type="button"
-            className="bt-icon-btn"
-            aria-label="My gear and preferences"
-            onClick={() => navigate("/gear")}
-          >
-            <SlidersIcon size={22} />
-          </button>
+          {onSignOut && (
+            <button
+              type="button"
+              className="bt-btn sm"
+              disabled={signingOut}
+              onClick={handleQuickSignOut}
+              aria-label="Sign out"
+              style={{ padding: "6px 12px", minHeight: 42 }}
+            >
+              <LogOutIcon size={17} />
+              <span>{signingOut ? "Signing out…" : "Sign out"}</span>
+            </button>
+          )}
         </header>
 
         {error && <div className="bt-error">{error}</div>}
@@ -188,6 +191,76 @@ export default function HomePage() {
             <CompactPourIcon size={76} color="#FFFFFF" />
           </div>
         </section>
+
+        {/* Drafts Waiting for Video (Mobile-First Priority) */}
+        {!loading && draftBrews.length > 0 && (
+          <section className="bt-card yellow" style={{ marginBottom: 16, padding: "14px 14px" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+                marginBottom: 10,
+              }}
+            >
+              <div>
+                <div className="kicker" style={{ color: "var(--ink)" }}>
+                  Drafts · Waiting for video ({draftBrews.length})
+                </div>
+              </div>
+              <Link
+                to="/history?filter=drafts"
+                style={{ fontSize: 13.5, fontWeight: 700, textDecoration: "underline" }}
+              >
+                See all
+              </Link>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {draftBrews.slice(0, 3).map((draft) => (
+                <Link
+                  key={draft.brew_id}
+                  to={`/brews/${draft.brew_id}`}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    padding: "10px 12px",
+                    background: "var(--card)",
+                    border: "var(--border-thin)",
+                    borderRadius: 12,
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 700,
+                        fontSize: 14.5,
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {draft.bean_summary !== "No bean details"
+                        ? `${draft.bean_summary} · ${dripperLabel(draft.dripper, true)}`
+                        : draft.label}
+                    </div>
+                    <div className="font-mono" style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 2 }}>
+                      {draft.dose_g != null && draft.water_g != null
+                        ? `${draft.dose_g} g → ${draft.water_g} g`
+                        : dripperLabel(draft.dripper)}
+                    </div>
+                  </div>
+                  <span className="bt-pill cobalt" style={{ fontSize: 12 }}>
+                    <UploadIcon size={13} color="#FFFFFF" />
+                    <span>Add video</span>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* 3 KPI Stat Tiles */}
         <section className="stat-grid-3" style={{ marginBottom: 16 }}>
@@ -295,7 +368,7 @@ export default function HomePage() {
 
           {loading ? (
             <div className="bt-card">Loading brews…</div>
-          ) : !recentBrew ? (
+          ) : mobileRecentBrews.length === 0 ? (
             <div className="bt-card" style={{ textAlign: "center", padding: 22 }}>
               <div className="font-display" style={{ fontSize: 16, marginBottom: 6 }}>
                 No brews yet
@@ -308,58 +381,74 @@ export default function HomePage() {
               </Link>
             </div>
           ) : (
-            <Link
-              to={brewDestination(recentBrew)}
-              className="bt-card"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 12,
-                padding: "12px 14px",
-              }}
-            >
-              <div
-                style={{
-                  width: 52,
-                  height: 48,
-                  borderRadius: 12,
-                  background: "var(--ink)",
-                  color: "#FFFFFF",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <PlayIcon size={18} color="#FFFFFF" />
-              </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {mobileRecentBrews.map((item) => {
+                const badge = getBrewStatusBadge(item);
+                const draft = isDraftBrew(item);
+                return (
+                  <Link
+                    key={item.brew_id}
+                    to={getBrewDestination(item)}
+                    className="bt-card"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 12,
+                      padding: "12px 14px",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 52,
+                        height: 48,
+                        borderRadius: 12,
+                        background: draft ? "var(--yellow)" : "var(--ink)",
+                        color: draft ? "var(--ink)" : "#FFFFFF",
+                        border: draft ? "var(--border-thin)" : "none",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {draft ? (
+                        <UploadIcon size={19} color="#16140F" />
+                      ) : (
+                        <PlayIcon size={18} color="#FFFFFF" />
+                      )}
+                    </div>
 
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div
-                  style={{
-                    fontWeight: 700,
-                    fontSize: 15,
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {recentBrew.bean_summary !== "No bean details"
-                    ? `${recentBrew.bean_summary} · ${dripperLabel(recentBrew.dripper, true)}`
-                    : recentBrew.label}
-                </div>
-                <div className="font-mono" style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 2 }}>
-                  {recentBrew.dose_g != null && recentBrew.water_g != null
-                    ? `${recentBrew.dose_g} g → ${recentBrew.water_g} g`
-                    : dripperLabel(recentBrew.dripper)}
-                  {recentBrew.total_brew_time_s != null
-                    ? ` · ${formatDuration(recentBrew.total_brew_time_s)}`
-                    : ""}
-                </div>
-              </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontWeight: 700,
+                          fontSize: 15,
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {item.bean_summary !== "No bean details"
+                          ? `${item.bean_summary} · ${dripperLabel(item.dripper, true)}`
+                          : item.label}
+                      </div>
+                      <div className="font-mono" style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 2 }}>
+                        {item.dose_g != null && item.water_g != null
+                          ? `${item.dose_g} g → ${item.water_g} g`
+                          : dripperLabel(item.dripper)}
+                        {item.total_brew_time_s != null
+                          ? ` · ${formatDuration(item.total_brew_time_s)}`
+                          : draft
+                            ? " · Waiting for video"
+                            : ""}
+                      </div>
+                    </div>
 
-              <span className={`bt-pill ${latestStatus.tone}`}>{latestStatus.label}</span>
-            </Link>
+                    <span className={`bt-pill ${badge.tone}`}>{badge.shortLabel}</span>
+                  </Link>
+                );
+              })}
+            </div>
           )}
         </section>
       </div>
@@ -410,6 +499,83 @@ export default function HomePage() {
         </header>
 
         {error && <div className="bt-error">{error}</div>}
+
+        {/* Drafts Waiting for Video (Desktop) */}
+        {!loading && draftBrews.length > 0 && (
+          <section className="bt-card yellow" style={{ marginBottom: 20, padding: "16px 18px" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: 12,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <h2 className="font-display" style={{ margin: 0, fontSize: 18 }}>
+                  Drafts waiting for video
+                </h2>
+                <span className="bt-pill" style={{ fontSize: 12 }}>
+                  {draftBrews.length}
+                </span>
+              </div>
+              <Link
+                to="/history?filter=drafts"
+                style={{ fontSize: 14, fontWeight: 700, textDecoration: "underline" }}
+              >
+                View all drafts
+              </Link>
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+                gap: 10,
+              }}
+            >
+              {draftBrews.slice(0, 3).map((draft) => (
+                <Link
+                  key={draft.brew_id}
+                  to={`/brews/${draft.brew_id}`}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    padding: "11px 14px",
+                    background: "var(--card)",
+                    border: "var(--border-thin)",
+                    borderRadius: 12,
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 700,
+                        fontSize: 14.5,
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {draft.bean_summary !== "No bean details" ? draft.bean_summary : draft.label}
+                    </div>
+                    <div className="font-mono" style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 2 }}>
+                      {dripperLabel(draft.dripper, true)}
+                      {draft.dose_g != null && draft.water_g != null
+                        ? ` · ${draft.dose_g} g → ${draft.water_g} g`
+                        : ""}
+                    </div>
+                  </div>
+                  <span className="bt-pill cobalt" style={{ fontSize: 12 }}>
+                    <UploadIcon size={13} color="#FFFFFF" />
+                    <span>Add video</span>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* 4 Colored KPI Cards */}
         <section className="dash-kpi-4">
@@ -531,10 +697,14 @@ export default function HomePage() {
               </div>
             ) : (
               <>
-                <Link to={brewDestination(recentBrew)} className="latest-preview-box">
+                <Link to={getBrewDestination(recentBrew)} className="latest-preview-box">
                   <div className="latest-preview-frame" />
                   <span className="latest-play-badge">
-                    <PlayIcon size={18} color="#16140F" />
+                    {latestIsDraft ? (
+                      <UploadIcon size={18} color="#16140F" />
+                    ) : (
+                      <PlayIcon size={18} color="#16140F" />
+                    )}
                   </span>
                 </Link>
 
@@ -558,12 +728,14 @@ export default function HomePage() {
                       : dripperLabel(recentBrew.dripper)}
                     {recentBrew.total_brew_time_s != null
                       ? ` · ${formatDuration(recentBrew.total_brew_time_s)}`
-                      : ""}
+                      : latestIsDraft
+                        ? " · Waiting for video"
+                        : ""}
                   </div>
                 </div>
 
-                <Link to={brewDestination(recentBrew)} className="bt-btn yellow full" style={{ minHeight: 46 }}>
-                  Open review
+                <Link to={getBrewDestination(recentBrew)} className="bt-btn yellow full" style={{ minHeight: 46 }}>
+                  {latestIsDraft ? "Add video to draft" : "Open review"}
                 </Link>
               </>
             )}
@@ -603,14 +775,9 @@ export default function HomePage() {
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {desktopRecentRows.map((b, idx) => {
-                  const rating5 = ratingOutOfFive(b.overall_rating, b.overall_scale);
-                  const isRunning = b.job_status === "running" || b.job_status === "queued";
-                  const needsTaste = !isRunning && !b.has_sensory;
-                  const dest = isRunning
-                    ? `/brews/${b.brew_id}/progress`
-                    : needsTaste
-                      ? `/brews/${b.brew_id}/taste`
-                      : `/brews/${b.brew_id}`;
+                  const badge = getBrewStatusBadge(b);
+                  const dest = getBrewDestination(b);
+                  const draft = isDraftBrew(b);
 
                   return (
                     <Link key={b.brew_id} to={dest} className="desktop-recent-row">
@@ -634,18 +801,14 @@ export default function HomePage() {
                         </div>
                         <div className="font-mono" style={{ fontSize: 13, color: "var(--ink-soft)", marginTop: 2 }}>
                           {dripperLabel(b.dripper, true)}
-                          {b.total_brew_time_s != null ? ` · ${formatDuration(b.total_brew_time_s)}` : ""}
+                          {b.total_brew_time_s != null
+                            ? ` · ${formatDuration(b.total_brew_time_s)}`
+                            : draft
+                              ? " · Waiting for video"
+                              : ""}
                         </div>
                       </div>
-                      {isRunning ? (
-                        <span className="bt-pill cobalt">
-                          {Math.round(b.analysis_progress * 100)}%
-                        </span>
-                      ) : rating5 != null ? (
-                        <span className="bt-pill">{rating5} / 5</span>
-                      ) : (
-                        <span className="bt-pill yellow">Taste it</span>
-                      )}
+                      <span className={`bt-pill ${badge.tone}`}>{badge.shortLabel}</span>
                     </Link>
                   );
                 })}

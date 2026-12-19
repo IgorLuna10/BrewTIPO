@@ -11,10 +11,11 @@ import {
   setDefaultDatasetConsent,
   setTasterName,
 } from "../utils/brewHelpers.js";
+import { LogOutIcon } from "../components/Icons.jsx";
 import PasswordChecklist from "../components/PasswordChecklist.jsx";
 import { evaluatePassword } from "../utils/passwordStrength.js";
 
-export default function MePage({ session, onSessionChange, onReplayWelcome }) {
+export default function MePage({ session, onSessionChange, onSignOut, onReplayWelcome }) {
   const [tasterName, setTasterInput] = useState(getTasterName());
   const [apiUrl, setApiUrlInput] = useState(getApiBaseUrl());
   const [defaultConsent, setDefaultConsentState] = useState(getDefaultDatasetConsent());
@@ -61,6 +62,10 @@ export default function MePage({ session, onSessionChange, onReplayWelcome }) {
   }
 
   async function handleSignOut() {
+    if (onSignOut) {
+      await onSignOut();
+      return;
+    }
     try {
       const next = await logout();
       onSessionChange(next);
@@ -80,15 +85,41 @@ export default function MePage({ session, onSessionChange, onReplayWelcome }) {
             barista profile & security
           </div>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+        <button
+          type="button"
+          className="bt-btn sm"
+          style={{ background: "#ffe2df" }}
+          onClick={handleSignOut}
+        >
+          <LogOutIcon size={16} />
+          <span>Sign out</span>
+        </button>
+      </header>
+
+      <div
+        className="bt-card"
+        style={{
+          marginBottom: 16,
+          padding: "12px 16px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span className="bt-pill mint">@{session?.username || "barista"}</span>
           {session?.email && (
-            <span className="font-mono" style={{ fontSize: 12, color: "var(--ink-soft)" }}>
+            <span className="font-mono" style={{ fontSize: 13, color: "var(--ink-soft)" }}>
               {session.email}
             </span>
           )}
         </div>
-      </header>
+        <button type="button" className="bt-btn sm" onClick={onReplayWelcome}>
+          Replay welcome
+        </button>
+      </div>
 
       {savedMsg && <div className="bt-success">{savedMsg}</div>}
 

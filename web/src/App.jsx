@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
-import { fetchSession } from "./api/client.js";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { fetchSession, logout } from "./api/client.js";
 import BottomNav from "./components/BottomNav.jsx";
 import SidebarNav from "./components/SidebarNav.jsx";
 import { CompactPourIcon } from "./components/Icons.jsx";
@@ -30,6 +30,7 @@ function hasSeenWelcome() {
 
 export default function App() {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const [welcomeDone, setWelcomeDone] = useState(hasSeenWelcome);
   const [session, setSession] = useState({ authenticated: false, username: null });
   const [loading, setLoading] = useState(true);
@@ -77,6 +78,16 @@ export default function App() {
       // Ignore storage error
     }
     setWelcomeDone(false);
+  }
+
+  async function handleSignOut() {
+    try {
+      const next = await logout();
+      setSession(next);
+    } catch {
+      setSession({ authenticated: false, username: null });
+    }
+    navigate("/", { replace: true });
   }
 
   if (pathname === "/verify-email") {
@@ -136,10 +147,10 @@ export default function App() {
 
   return (
     <div className={`app-shell ${isFullBleedRoute ? "" : "has-sidebar"}`}>
-      {!isFullBleedRoute && <SidebarNav />}
+      {!isFullBleedRoute && <SidebarNav session={session} onSignOut={handleSignOut} />}
       <div className="app-main">
         <Routes>
-          <Route path="/" element={<HomePage />} />
+          <Route path="/" element={<HomePage onSignOut={handleSignOut} />} />
           <Route path="/new" element={<NewBrewPage />} />
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/gear" element={<GearPage />} />
@@ -149,6 +160,7 @@ export default function App() {
               <MePage
                 session={session}
                 onSessionChange={setSession}
+                onSignOut={handleSignOut}
                 onReplayWelcome={replayWelcome}
               />
             }

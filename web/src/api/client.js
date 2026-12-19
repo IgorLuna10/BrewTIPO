@@ -41,7 +41,11 @@ export function setApiBaseUrl(url) {
 
 export function getBearerToken() {
   try {
-    return window.localStorage.getItem("brewtipo.bearerToken") || "";
+    return (
+      window.localStorage.getItem("brewtipo.authToken") ||
+      window.localStorage.getItem("brewtipo.bearerToken") ||
+      ""
+    );
   } catch {
     return "";
   }
@@ -60,6 +64,46 @@ export function setBearerToken(token) {
   }
 }
 
+export function setAuthToken(token) {
+  try {
+    const cleaned = (token || "").trim();
+    if (cleaned) {
+      window.localStorage.setItem("brewtipo.authToken", cleaned);
+    } else {
+      window.localStorage.removeItem("brewtipo.authToken");
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getMediaToken() {
+  try {
+    return window.localStorage.getItem("brewtipo.mediaToken") || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setMediaToken(token) {
+  try {
+    const cleaned = (token || "").trim();
+    if (cleaned) {
+      window.localStorage.setItem("brewtipo.mediaToken", cleaned);
+    } else {
+      window.localStorage.removeItem("brewtipo.mediaToken");
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearAuthTokens() {
+  setAuthToken("");
+  setMediaToken("");
+  setBearerToken("");
+}
+
 export function resolveApiUrl(path) {
   if (!path) return "";
   if (/^https?:\/\//i.test(path)) return path;
@@ -67,8 +111,17 @@ export function resolveApiUrl(path) {
   return `${base}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
+export function resolveMediaUrl(path) {
+  const url = resolveApiUrl(path);
+  if (!url) return "";
+  const mediaToken = getMediaToken();
+  if (!mediaToken) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}mt=${encodeURIComponent(mediaToken)}`;
+}
+
 export function frameImageUrl(brewId, timeS) {
-  return resolveApiUrl(`/api/brews/${brewId}/frames/${timeS}`);
+  return resolveMediaUrl(`/api/brews/${brewId}/frames/${timeS}`);
 }
 
 const SessionSchema = z.object({
@@ -79,6 +132,8 @@ const SessionSchema = z.object({
   verification_required: z.boolean().optional().default(false),
   detail: z.string().nullable().optional().default(null),
   csrf_token: z.string(),
+  auth_token: z.string().nullable().optional().default(null),
+  media_token: z.string().nullable().optional().default(null),
 });
 
 const MessageSchema = z.object({
@@ -148,6 +203,7 @@ async function apiFetch(path, options = {}, responseSchema = null) {
 
   if (!resp.ok) {
     if (resp.status === 401 && !path.startsWith("/api/auth/") && typeof window !== "undefined") {
+      clearAuthTokens();
       window.dispatchEvent(new CustomEvent("brewtipo:unauthorized"));
     }
     let detail = `${resp.status} ${resp.statusText}`;
@@ -185,14 +241,34 @@ async function apiFetch(path, options = {}, responseSchema = null) {
   return data;
 }
 
+function persistSessionTokens(session) {
+  cachedCsrfToken = session.csrf_token;
+  if (session.authenticated) {
+    if (session.auth_token) {
+      setAuthToken(session.auth_token);
+    }
+    if (session.media_token) {
+      setMediaToken(session.media_token);
+    }
+  } else {
+    clearAuthTokens();
+  }
+}
+
+async function ensureCsrfToken() {
+  if (!cachedCsrfToken) {
+    await fetchSession();
+  }
+}
+
 export async function fetchSession() {
   const session = await apiFetch("/api/auth/session", {}, SessionSchema);
-  cachedCsrfToken = session.csrf_token;
+  persistSessionTokens(session);
   return session;
 }
 
 export async function login(credentials) {
-  await fetchSession();
+  await ensureCsrfToken();
   const session = await apiFetch(
     "/api/auth/login",
     {
@@ -201,7 +277,7 @@ export async function login(credentials) {
     },
     SessionSchema,
   );
-  cachedCsrfToken = session.csrf_token;
+  persistSessionTokens(session);
   if (credentials?.token) {
     setBearerToken(credentials.token);
   }
@@ -209,7 +285,7 @@ export async function login(credentials) {
 }
 
 export async function register(credentials) {
-  await fetchSession();
+  await ensureCsrfToken();
   const session = await apiFetch(
     "/api/auth/register",
     {
@@ -223,7 +299,7 @@ export async function register(credentials) {
 }
 
 export async function verifyEmail(token) {
-  await fetchSession();
+  await ensureCsrfToken();
   const session = await apiFetch(
     "/api/auth/verify-email",
     {
@@ -232,12 +308,12 @@ export async function verifyEmail(token) {
     },
     SessionSchema,
   );
-  cachedCsrfToken = session.csrf_token;
+  persistSessionTokens(session);
   return session;
 }
 
 export async function resendVerification(email) {
-  await fetchSession();
+  await ensureCsrfToken();
   const res = await apiFetch(
     "/api/auth/resend-verification",
     {
@@ -259,21 +335,24 @@ export async function changePassword({ current_password, new_password }) {
     },
     SessionSchema,
   );
-  cachedCsrfToken = session.csrf_token;
+  persistSessionTokens(session);
   return session;
 }
 
 export async function logout() {
-  const session = await apiFetch("/api/auth/logout", { method: "POST" }, SessionSchema);
-  cachedCsrfToken = session.csrf_token;
-  setBearerToken("");
   try {
-    window.localStorage.removeItem("brewtipo.tasterName");
-    window.localStorage.removeItem("brewtipo.defaultConsent");
-  } catch {
-    // Ignore storage errors
+    const session = await apiFetch("/api/auth/logout", { method: "POST" }, SessionSchema);
+    cachedCsrfToken = session.csrf_token;
+    return session;
+  } finally {
+    clearAuthTokens();
+    try {
+      window.localStorage.removeItem("brewtipo.tasterName");
+      window.localStorage.removeItem("brewtipo.defaultConsent");
+    } catch {
+      // Ignore storage errors
+    }
   }
-  return session;
 }
 
 export async function listBrews() {
@@ -347,6 +426,7 @@ export function uploadBrewMedia(brewId, kind, file, { onProgress, signal } = {})
         }
       } else {
         if (xhr.status === 401 && typeof window !== "undefined") {
+          clearAuthTokens();
           window.dispatchEvent(new CustomEvent("brewtipo:unauthorized"));
         }
         let detail = `${xhr.status} ${xhr.statusText}`;
