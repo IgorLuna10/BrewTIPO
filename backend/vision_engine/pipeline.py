@@ -443,6 +443,7 @@ def run_offline_pipeline(
         per_frame_names,
         output_dir / "overlay.mp4",
         fps=effective_fps,
+        progress_cb=lambda frac: _report(0.90 + 0.06 * frac, "rendering_overlay"),
     )
 
     video_info = VideoInfo(
@@ -467,7 +468,7 @@ def run_offline_pipeline(
         *equip_res.provenance,
     ]
 
-    _report(1.0, "done")
+    _report(0.96, "saving_results")
     return PipelineResult(
         video_info=video_info,
         state_graph=state_graph,

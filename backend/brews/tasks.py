@@ -179,6 +179,7 @@ def run_brew_analysis(job_id: str) -> str:
             progress_cb=_on_progress,
         )
 
+        _on_progress(0.97, "saving_results")
         if not prompts and result.prompts_used:
             for item in result.prompts_used:
                 ObjectPrompt.objects.create(
