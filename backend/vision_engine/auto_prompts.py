@@ -107,7 +107,8 @@ class OWLv2Detector:
         else:
             self._device = "cpu"
         self._processor = Owlv2Processor.from_pretrained(self.model_name)
-        self._model = Owlv2ForObjectDetection.from_pretrained(self.model_name).to(self._device)
+        model: Any = Owlv2ForObjectDetection.from_pretrained(self.model_name)
+        self._model = model.to(self._device)
         self._model.eval()
 
     def detect_boxes(

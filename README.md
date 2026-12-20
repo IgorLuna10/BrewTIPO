@@ -27,13 +27,16 @@ uv run python manage.py migrate
 BREWTIPO_Q_SYNC=true uv run python manage.py runserver 0.0.0.0:8000
 ```
 
-**Real Apache-2.0 Vision + TIPO stack (SAM 2.1 + OWLv2 + SigLIP + RapidOCR):**
+**Real Apache-2.0 Vision + TIPO stack on Apple Silicon Mac (SAM 2.1 + OWLv2 + SigLIP + RapidOCR):**
 ```bash
-uv sync --extra vision
+cd backend
+SAM2_BUILD_CUDA=0 uv sync --extra vision
 uv run python scripts/setup_vision.py
-BREWTIPO_Q_SYNC=true uv run python manage.py runserver 0.0.0.0:8000
+cd ..
+./scripts/run_mac_vision.sh
 ```
-*(For async background jobs instead of `BREWTIPO_Q_SYNC=true`, run `uv run python manage.py qcluster` in a second terminal.)*
+This starts Django with Apple Silicon MPS enabled and opens a free Cloudflare HTTPS tunnel (`https://*.trycloudflare.com`). Paste that URL into **Me → Backend server URL** on `https://brewtipo.netlify.app` (phone or desktop) to run real SAM 2.1 segmentation and auto object detection on your Mac for free. *(Copy your Supabase `DATABASE_URL` and Storage env vars into `backend/.env` if you want your Mac server to share the same brews & account as Render.)*
+*(For local-only without a tunnel: `./scripts/run_mac_vision.sh --local-only`.)*
 
 ### 2. Web App
 ```bash

@@ -76,3 +76,6 @@ reportMissingTypeStubs = false
 dev = [
     "django-types>=0.24.0",
 ]
+
+[tool.uv.sources]
+SAM-2 = { git = "https://github.com/facebookresearch/sam2.git" }
