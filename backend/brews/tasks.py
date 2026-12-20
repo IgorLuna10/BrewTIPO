@@ -100,8 +100,8 @@ def _analysis_limits(tracker_name: str) -> tuple[int, int]:
     env_long_side = int(getattr(settings, "BREWTIPO_ANALYSIS_MAX_LONG_SIDE", 0) or 0)
     env_max_frames = int(getattr(settings, "BREWTIPO_ANALYSIS_MAX_FRAMES", 0) or 0)
     is_mock = tracker_name == "mock"
-    max_long_side = env_long_side if env_long_side > 0 else (480 if is_mock else 960)
-    max_frames = env_max_frames if env_max_frames > 0 else (160 if is_mock else 3600)
+    max_long_side = env_long_side if env_long_side > 0 else (360 if is_mock else 960)
+    max_frames = env_max_frames if env_max_frames > 0 else (90 if is_mock else 3600)
     return max_long_side, max_frames
 
 
@@ -285,11 +285,15 @@ def run_brew_analysis(job_id: str) -> str:
         return "succeeded"
     except Exception as exc:
         logger.exception("Brew analysis job %s failed", job_id)
-        safe_error = (
-            str(exc)
-            if getattr(settings, "DEBUG", False)
-            else "Video analysis failed. Please tap Retry analysis or re-upload the video."
-        )
+        if getattr(settings, "DEBUG", False):
+            safe_error = str(exc)
+        elif isinstance(exc, FileNotFoundError):
+            safe_error = (
+                "The uploaded video is no longer on server storage. "
+                "Please upload the video again from this brew page."
+            )
+        else:
+            safe_error = "Video analysis failed. Please tap Retry analysis or re-upload the video."
         job.status = "failed"
         job.stage = "failed"
         job.error = safe_error

@@ -28,9 +28,9 @@ services:
       - key: BREWTIPO_BACKGROUND_THREADS
         value: "true"
       - key: BREWTIPO_ANALYSIS_MAX_LONG_SIDE
-        value: "480"
+        value: "360"
       - key: BREWTIPO_ANALYSIS_MAX_FRAMES
-        value: "160"
+        value: "90"
       - key: BREWTIPO_SECRET_KEY
         generateValue: true
       - key: BREWTIPO_FRONTEND_URL

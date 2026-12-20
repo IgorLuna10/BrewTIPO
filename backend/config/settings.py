@@ -158,7 +158,10 @@ BREWTIPO_TRUST_PROXY_HEADERS = os.environ.get(
 BREWTIPO_AUTO_ANALYZE_ON_UPLOAD = os.environ.get(
     "BREWTIPO_AUTO_ANALYZE_ON_UPLOAD", "true"
 ).lower() in ("1", "true", "yes")
-BREWTIPO_BACKGROUND_THREADS = os.environ.get("BREWTIPO_BACKGROUND_THREADS", "false").lower() in (
+_DEFAULT_BG_THREADS = "true" if (_RENDER_HOST or not DEBUG) else "false"
+BREWTIPO_BACKGROUND_THREADS = os.environ.get(
+    "BREWTIPO_BACKGROUND_THREADS", _DEFAULT_BG_THREADS
+).lower() in (
     "1",
     "true",
     "yes",

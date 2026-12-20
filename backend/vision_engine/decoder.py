@@ -42,14 +42,22 @@ class DecodedVideo:
     has_audio: bool
 
 
+def _scaled_dimensions(w: int, h: int, max_long_side: int) -> tuple[int, int]:
+    long_side = max(w, h)
+    if long_side <= max_long_side:
+        return max(2, w // 2 * 2), max(2, h // 2 * 2)
+    scale = max_long_side / float(long_side)
+    new_w = max(2, int(round(w * scale)) // 2 * 2)
+    new_h = max(2, int(round(h * scale)) // 2 * 2)
+    return new_w, new_h
+
+
 def _resize_max_long_side(image: Image.Image, max_long_side: int) -> Image.Image:
     w, h = image.size
     long_side = max(w, h)
     if long_side <= max_long_side:
         return image
-    scale = max_long_side / float(long_side)
-    new_w = max(2, int(round(w * scale)) // 2 * 2)
-    new_h = max(2, int(round(h * scale)) // 2 * 2)
+    new_w, new_h = _scaled_dimensions(w, h, max_long_side)
     return image.resize((new_w, new_h), Image.Resampling.BILINEAR)
 
 
@@ -125,8 +133,10 @@ def decode_sampled_frames(
 
     with av.open(str(video_path)) as container:
         vstream: Any = container.streams.video[0]
-        vstream.thread_type = "AUTO"
+        # Keep decoder single-threaded to avoid multi-frame 4K decode buffer spikes on 512 MB hosts.
+        vstream.thread_count = 1
         time_base = float(vstream.time_base) if vstream.time_base else (1.0 / info.fps)
+        target_w, target_h = _scaled_dimensions(info.width, info.height, max_long_side)
 
         for raw_idx, frame in enumerate(container.decode(video=0)):
             if frame.pts is not None:
@@ -137,9 +147,16 @@ def decode_sampled_frames(
             if t_s + 1e-6 < next_sample_t:
                 continue
 
-            img = frame.to_image()
-            img = _resize_max_long_side(img, max_long_side)
-            arr = np.asarray(img.convert("RGB"), dtype=np.uint8)
+            # Downscale directly in C (libswscale) without allocating a full-res PIL image.
+            frame_w, frame_h = int(frame.width), int(frame.height)
+            if frame_w != info.width or frame_h != info.height:
+                out_w, out_h = _scaled_dimensions(frame_w, frame_h, max_long_side)
+            else:
+                out_w, out_h = target_w, target_h
+            arr = np.ascontiguousarray(
+                frame.to_ndarray(width=out_w, height=out_h, format="rgb24"),
+                dtype=np.uint8,
+            )
             frames.append(arr)
             frame_indices.append(len(frames) - 1)
             timestamps_s.append(round(t_s, 3))

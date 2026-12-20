@@ -173,7 +173,12 @@ def render_overlay_video(
         stream.height = even_h
         stream.pix_fmt = "yuv420p"
         if codec == "libx264":
-            stream.options = {"preset": "veryfast", "crf": "28"}
+            stream.options = {
+                "preset": "ultrafast",
+                "tune": "zerolatency",
+                "crf": "28",
+                "threads": "1",
+            }
         for idx, frame in enumerate(frames):
             overlaid = draw_mask_overlay(
                 frame,
