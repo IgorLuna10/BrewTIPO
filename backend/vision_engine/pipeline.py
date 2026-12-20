@@ -233,6 +233,18 @@ def run_offline_pipeline(
         needs_manual_prompts = auto_res.needs_manual_prompts
         extra_provenance.extend(auto_res.provenance)
 
+    if active_prompts and total_frames > 0:
+        fps_ratio = effective_fps / analysis_fps if analysis_fps > 0 else 1.0
+        remapped_prompts: list[ObjectPromptItem] = []
+        for item in active_prompts:
+            mapped_frame = int(round(item.frame * fps_ratio)) if fps_ratio < 0.999 else item.frame
+            clamped_frame = max(0, min(total_frames - 1, mapped_frame))
+            if clamped_frame != item.frame:
+                remapped_prompts.append(item.model_copy(update={"frame": clamped_frame}))
+            else:
+                remapped_prompts.append(item)
+        active_prompts = remapped_prompts
+
     _report(0.15, "initializing_tracker")
     active_tracker.initialize(decoded.frames, active_prompts, analysis_fps=effective_fps)
 

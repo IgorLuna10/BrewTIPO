@@ -260,10 +260,12 @@ export default function BrewPage() {
   const tipoMatch = brew.tipo_match_percent != null ? `${brew.tipo_match_percent}%` : "—";
   const trackerShort =
     brew.tracker_name === "mock_tracker"
-      ? "Mock"
+      ? "Cloud demo"
       : brew.tracker_name?.includes("sam2")
         ? "SAM 2.1"
-        : "SAM 2.1";
+        : rawMedia
+          ? "Not analyzed"
+          : "Draft";
   const dripperEquip = brew.detected_equipment.find((e) => e.category === "dripper");
 
   let pourCounter = 0;
@@ -363,8 +365,34 @@ export default function BrewPage() {
         )}
 
         {brew.tracker_name === "mock_tracker" && (
-          <div className="bt-card yellow" style={{ padding: "10px 14px", marginBottom: 14, fontSize: 13.5, fontWeight: 600 }}>
-            Analyzed with <strong>Mock tracker</strong> (configure <code>BREWTIPO_SAM2_CHECKPOINT</code> on your Mac for real SAM 2.1 tracking).
+          <div
+            className="bt-card yellow"
+            style={{
+              padding: "12px 14px",
+              marginBottom: 14,
+              fontSize: 13.5,
+              fontWeight: 600,
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <div>
+              <strong>Cloud demo mode (no GPU / SAM 2.1 on Render free tier):</strong>{" "}
+              Real SAM 2.1 segmentation & auto object detection require a GPU or Apple Silicon Mac
+              backend (run locally with <code>uv sync --extra vision</code> and connect via{" "}
+              <strong>Me → Backend server URL</strong>).
+            </div>
+            {(brew.needs_manual_prompts || (brew.graph?.nodes?.length || 0) === 0) && rawMedia && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <Link to={`/brews/${id}/prompt`} className="bt-btn sm">
+                  Add object prompts
+                </Link>
+                <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
+                  Tap objects on a frame to draw overlay annotations &amp; state-graph nodes.
+                </span>
+              </div>
+            )}
           </div>
         )}
 
