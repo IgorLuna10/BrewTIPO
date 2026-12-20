@@ -32,7 +32,6 @@ from django.http.response import HttpResponseBase
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django_q.tasks import async_task
 from ninja import File, Form, NinjaAPI, Schema, Status
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
@@ -49,6 +48,7 @@ from brews.auth import (
 )
 from brews.models import AnalysisJob, Brew, MediaAsset, UserAccount
 from brews.services import brew_service, storage_service
+from brews.tasks import dispatch_brew_analysis
 from brews.validators import MAX_PASSWORD_LENGTH
 from datasets.provenance import ProvenanceViolationError
 from schema.api import (
@@ -689,19 +689,14 @@ def upload_media_endpoint(
         raise HttpError(400, str(exc)) from exc
 
     if kind == "raw_video" and getattr(settings, "BREWTIPO_AUTO_ANALYZE_ON_UPLOAD", True):
-        had_active = brew.jobs.filter(status__in=("queued", "running")).exists()
         job_status = brew_service.queue_analysis_job(
             brew,
             AnalyzeRequest(),
             require_prompts=False,
             auto_triggered=True,
+            supersede_active=True,
         )
-        if not had_active:
-            async_task(
-                "brews.tasks.run_brew_analysis",
-                job_status.job_id,
-                sync=bool(settings.Q_CLUSTER.get("sync", False)),
-            )
+        dispatch_brew_analysis(job_status.job_id)
     return asset
 
 
@@ -767,6 +762,7 @@ def get_media_endpoint(request: HttpRequest, brew_id: str, kind: str) -> HttpRes
 @api.get("/brews", auth=local_auth, response=list[BrewListItem])
 def list_brews_endpoint(request: HttpRequest) -> list[BrewListItem]:
     user = _current_user(request)
+    brew_service.reap_stale_jobs(owner=user)
     brews = (
         _owned_brews_qs(user)
         .prefetch_related("media_assets", "jobs")
@@ -784,6 +780,8 @@ def get_brew_endpoint(request: HttpRequest, brew_id: str) -> BrewDetail:
         .select_related("export_record")
     )
     brew = _get_owned_brew(request, brew_id, qs=qs)
+    if brew_service.reap_stale_jobs(brew=brew):
+        brew = _get_owned_brew(request, brew_id, qs=qs)
     return brew_service.build_brew_detail(brew)
 
 
@@ -839,6 +837,7 @@ def analyze_brew_endpoint(
     )
     brew = _get_owned_brew(request, brew_id)
     config = payload or AnalyzeRequest()
+    brew_service.reap_stale_jobs(brew=brew)
     had_active = brew.jobs.filter(status__in=("queued", "running")).exists()
     try:
         job_status = brew_service.queue_analysis_job(brew, config)
@@ -846,11 +845,7 @@ def analyze_brew_endpoint(
         raise HttpError(400, str(exc)) from exc
 
     if not had_active:
-        async_task(
-            "brews.tasks.run_brew_analysis",
-            job_status.job_id,
-            sync=bool(settings.Q_CLUSTER.get("sync", False)),
-        )
+        dispatch_brew_analysis(job_status.job_id)
     refreshed = AnalysisJob.objects.get(id=job_status.job_id)
     return Status(202, brew_service.job_to_schema(refreshed))
 
@@ -860,6 +855,8 @@ def get_job_endpoint(request: HttpRequest, job_id: str) -> AnalysisJobStatus:
     user = _current_user(request)
     owned_ids = _owned_brews_qs(user).values_list("id", flat=True)
     job = get_object_or_404(AnalysisJob, id=job_id, brew_id__in=owned_ids)
+    if job.status in ("queued", "running") and brew_service.reap_stale_jobs(brew=job.brew):
+        job.refresh_from_db()
     return brew_service.job_to_schema(job)
 
 

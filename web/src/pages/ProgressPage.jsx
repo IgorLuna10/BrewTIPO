@@ -40,13 +40,24 @@ function stepStateForProgress(uploadPct, job) {
   const phasesActive = !trackingActive && pct < 0.88;
   const noteActive = !trackingActive && !phasesActive;
 
+  let headline = "tracking the pour…";
+  if (stage === "queued" || stage === "starting") {
+    headline = "starting analysis…";
+  } else if (stage === "decoding_video") {
+    headline = "decoding brew video…";
+  } else if (stage === "auto_prompting" || stage === "initializing_tracker") {
+    headline = "finding dripper and kettle…";
+  } else if (stage === "rendering_overlay") {
+    headline = "rendering pour overlay…";
+  } else if (noteActive) {
+    headline = "writing your brew note…";
+  } else if (phasesActive) {
+    headline = "finding pour phases…";
+  }
+
   return {
-    overallPct: Math.max(28, Math.min(99, Math.round(25 + pct * 75))),
-    headline: noteActive
-      ? "writing your brew note…"
-      : phasesActive
-        ? "finding pour phases…"
-        : "tracking the pour…",
+    overallPct: Math.max(26, Math.min(99, Math.round(25 + pct * 75))),
+    headline,
     steps: [
       { title: "Upload", sub: "Video received", state: "done" },
       { title: "Remove audio", sub: "Voices never stored", state: "done" },
@@ -95,11 +106,16 @@ export default function ProgressPage() {
       .then((detail) => {
         setTrackerName(detail.tracker_name || null);
         setJob(detail.latest_job || null);
+        if (detail.latest_job?.status === "succeeded") {
+          navigate(`/brews/${id}`, { replace: true });
+        } else if (detail.latest_job?.status === "failed") {
+          setError(detail.latest_job.error || "Analysis failed.");
+        }
       })
       .catch((err) => {
         setError(err.message);
       });
-  }, [id, location.state]);
+  }, [id, location.state, navigate]);
 
   useEffect(() => {
     if (uploadPct < 100 || error) return;
@@ -123,6 +139,8 @@ export default function ProgressPage() {
           setJob(detail.latest_job || null);
           if (detail.latest_job?.status === "succeeded") {
             navigate(`/brews/${id}`, { replace: true });
+          } else if (detail.latest_job?.status === "failed") {
+            setError(detail.latest_job.error || "Analysis failed.");
           }
         }
       } catch {
@@ -149,7 +167,12 @@ export default function ProgressPage() {
   }
 
   const view = stepStateForProgress(uploadPct, job);
-  const isMock = trackerName === "mock_tracker";
+  const isSam2 = Boolean(trackerName && trackerName.includes("sam2"));
+  const trackerPillLabel = isSam2
+    ? "SAM 2.1 tracker"
+    : trackerName === "mock_tracker"
+      ? "Cloud analyzer"
+      : "Analyzing video";
 
   return (
     <div className="cobalt-screen">
@@ -167,8 +190,8 @@ export default function ProgressPage() {
           <span className="font-display" style={{ fontSize: 20, color: "#FFFFFF" }}>
             BrewTIPO
           </span>
-          <span className={`bt-pill ${isMock ? "yellow" : "mint"}`} style={{ fontSize: 12.5 }}>
-            {isMock ? "Mock tracker · Demo" : "Real tracker · SAM 2.1"}
+          <span className={`bt-pill ${isSam2 ? "mint" : "yellow"}`} style={{ fontSize: 12.5 }}>
+            {trackerPillLabel}
           </span>
         </div>
 

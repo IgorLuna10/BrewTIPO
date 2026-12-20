@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -426,7 +427,7 @@ def delete_brew(brew: Brew) -> None:
 
 
 def save_media_asset(brew: Brew, *, kind: str, uploaded: UploadedFile) -> MediaAssetOut:
-    """Save an uploaded video (audio-stripped) or validated bed photo under ``media/brews/<id>/``."""
+    """Save an uploaded video (audio-stripped) or bed photo under ``media/brews/<id>/``."""
     if kind not in ("raw_video", "bed_photo"):
         raise ValueError("Upload kind must be 'raw_video' or 'bed_photo'")
 
@@ -607,12 +608,41 @@ def save_sensory(brew: Brew, submission: SensorySubmission) -> SensoryLog:
     return sensory_log
 
 
+def reap_stale_jobs(brew: Brew | None = None, *, owner: Any = None) -> int:
+    """Mark orphaned queued/running jobs (e.g. after worker OOM or restart) as failed."""
+    from brews.tasks import is_job_running_locally
+
+    timeout_s = max(30, int(getattr(settings, "BREWTIPO_ANALYSIS_STALE_TIMEOUT_S", 180)))
+    cutoff = timezone.now() - timedelta(seconds=timeout_s)
+    qs = AnalysisJob.objects.filter(status__in=("queued", "running"), updated_at__lt=cutoff)
+    if brew is not None:
+        qs = qs.filter(brew=brew)
+    elif owner is not None and getattr(owner, "is_authenticated", False):
+        qs = qs.filter(brew__owner=owner)
+
+    stale_ids = [
+        job_id for job_id in qs.values_list("id", flat=True) if not is_job_running_locally(job_id)
+    ]
+    if not stale_ids:
+        return 0
+    return AnalysisJob.objects.filter(id__in=stale_ids, status__in=("queued", "running")).update(
+        status="failed",
+        stage="failed",
+        error=(
+            "Analysis was interrupted on the server (worker restarted or ran out of memory). "
+            "Tap Retry analysis to run it again."
+        ),
+        updated_at=timezone.now(),
+    )
+
+
 def queue_analysis_job(
     brew: Brew,
     config: AnalyzeRequest,
     *,
     require_prompts: bool = False,
     auto_triggered: bool = False,
+    supersede_active: bool = False,
 ) -> AnalysisJobStatus:
     """Create an ``AnalysisJob`` after verifying raw_video exists."""
     if not brew.media_assets.filter(kind="raw_video").exists():
@@ -620,9 +650,19 @@ def queue_analysis_job(
     if require_prompts and not brew.prompts.exists():
         raise ValueError("Cannot analyze brew without object prompts")
 
+    reap_stale_jobs(brew=brew)
+
     existing_active = brew.jobs.filter(status__in=("queued", "running")).first()
     if existing_active is not None:
-        return job_to_schema(existing_active)
+        if supersede_active:
+            brew.jobs.filter(status__in=("queued", "running")).update(
+                status="failed",
+                stage="superseded",
+                error="Superseded by a new video upload.",
+                updated_at=timezone.now(),
+            )
+        else:
+            return job_to_schema(existing_active)
 
     cfg_dict = config.model_dump(mode="json")
     if auto_triggered:

@@ -158,13 +158,22 @@ def render_overlay_video(
         return output_path
 
     # Fallback via PyAV if ffmpeg CLI is absent
+    from fractions import Fraction
+    from typing import Any
+
     import av
 
-    with av.open(str(output_path), mode="w") as container:
-        stream = container.add_stream("mpeg4", rate=int(max(1, round(fps))))
+    codec = "libx264" if "libx264" in av.codecs_available else "mpeg4"
+    fps_frac = Fraction(max(0.25, float(fps))).limit_denominator(1000)
+    container_opts = {"movflags": "+faststart"} if codec == "libx264" else {}
+
+    with av.open(str(output_path), mode="w", options=container_opts) as container:
+        stream: Any = container.add_stream(codec, rate=fps_frac)
         stream.width = even_w
         stream.height = even_h
         stream.pix_fmt = "yuv420p"
+        if codec == "libx264":
+            stream.options = {"preset": "veryfast", "crf": "28"}
         for idx, frame in enumerate(frames):
             overlaid = draw_mask_overlay(
                 frame,

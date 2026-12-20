@@ -93,18 +93,31 @@ def decode_sampled_frames(
     max_long_side: int = 960,
     max_duration_s: float = 900.0,
     max_frames: int = 3600,
+    progress_cb: Any | None = None,
 ) -> DecodedVideo:
-    """Decode video frames sampled at ``analysis_fps`` and resized to ``<= max_long_side``."""
+    """Decode video frames sampled at ``analysis_fps`` and resized to ``<= max_long_side``.
+
+    When ``info.duration_s * analysis_fps`` exceeds ``max_frames``, the sampling rate is
+    automatically lowered so the entire brew is covered evenly within the RAM budget.
+    """
     if analysis_fps <= 0.0:
         raise ValueError(f"analysis_fps must be positive, got {analysis_fps}")
+    if max_frames < 1:
+        raise ValueError(f"max_frames must be >= 1, got {max_frames}")
 
     info = probe_video(video_path)
     if info.duration_s > max_duration_s:
         raise ValueError(
             f"Video duration {info.duration_s:.1f}s exceeds maximum {max_duration_s:.0f}s"
         )
-    step_s = 1.0 / analysis_fps
+
+    effective_fps = float(analysis_fps)
+    if info.duration_s > 0.0 and (info.duration_s * effective_fps) > max_frames:
+        effective_fps = max(0.1, float(max_frames) / info.duration_s)
+
+    step_s = 1.0 / effective_fps
     next_sample_t = 0.0
+    last_reported_pct = -1
 
     frames: list[RGBFrame] = []
     frame_indices: list[int] = []
@@ -112,6 +125,7 @@ def decode_sampled_frames(
 
     with av.open(str(video_path)) as container:
         vstream: Any = container.streams.video[0]
+        vstream.thread_type = "AUTO"
         time_base = float(vstream.time_base) if vstream.time_base else (1.0 / info.fps)
 
         for raw_idx, frame in enumerate(container.decode(video=0)):
@@ -129,6 +143,12 @@ def decode_sampled_frames(
             frames.append(arr)
             frame_indices.append(len(frames) - 1)
             timestamps_s.append(round(t_s, 3))
+            if progress_cb is not None and info.duration_s > 0.0:
+                frac = min(1.0, max(0.0, t_s / info.duration_s))
+                pct = int(frac * 10)
+                if pct > last_reported_pct:
+                    last_reported_pct = pct
+                    progress_cb(frac)
             if len(frames) >= max_frames:
                 break
             while next_sample_t <= t_s + 1e-6:
@@ -143,7 +163,7 @@ def decode_sampled_frames(
         frame_indices=frame_indices,
         timestamps_s=timestamps_s,
         source_fps=info.fps,
-        analysis_fps=analysis_fps,
+        analysis_fps=round(effective_fps, 4),
         width=out_w,
         height=out_h,
         has_audio=info.has_audio,

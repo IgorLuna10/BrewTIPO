@@ -179,6 +179,8 @@ def run_offline_pipeline(
     llm_endpoint: str | None = None,
     llm_model: str | None = None,
     analysis_fps: float = 10.0,
+    max_long_side: int = 960,
+    max_frames: int = 3600,
     tau: float = 0.8,
     n_samples: int = 8,
     progress_cb: ProgressCallback | None = None,
@@ -190,7 +192,14 @@ def run_offline_pipeline(
             progress_cb(max(0.0, min(1.0, progress)), stage)
 
     _report(0.05, "decoding_video")
-    decoded = decode_sampled_frames(video_path, analysis_fps=analysis_fps, max_long_side=960)
+    decoded = decode_sampled_frames(
+        video_path,
+        analysis_fps=analysis_fps,
+        max_long_side=max_long_side,
+        max_frames=max_frames,
+        progress_cb=lambda frac: _report(0.05 + 0.05 * frac, "decoding_video"),
+    )
+    effective_fps = decoded.analysis_fps
     total_frames = len(decoded.frames)
 
     active_tracker = tracker if tracker is not None else build_tracker(tracker_name)
@@ -225,7 +234,7 @@ def run_offline_pipeline(
         extra_provenance.extend(auto_res.provenance)
 
     _report(0.15, "initializing_tracker")
-    active_tracker.initialize(decoded.frames, active_prompts, analysis_fps=analysis_fps)
+    active_tracker.initialize(decoded.frames, active_prompts, analysis_fps=effective_fps)
 
     nodes: list[StateNode] = []
     transformations: list[TransformationEvent] = []
@@ -240,7 +249,7 @@ def run_offline_pipeline(
         t_s = (
             decoded.timestamps_s[frame_idx]
             if frame_idx < len(decoded.timestamps_s)
-            else round(frame_idx / analysis_fps, 3)
+            else round(frame_idx / effective_fps, 3)
         )
 
         # Resolve any previous split/merge track remapping on MockTracker/SAM outputs.
@@ -358,7 +367,7 @@ def run_offline_pipeline(
     duration_s = (
         decoded.timestamps_s[-1]
         if decoded.timestamps_s
-        else round(len(decoded.frames) / analysis_fps, 3)
+        else round(len(decoded.frames) / effective_fps, 3)
     )
     process_steps = seed_process_steps_from_graph(state_graph, duration_s=duration_s)
 
@@ -433,7 +442,7 @@ def run_offline_pipeline(
         per_frame_masks,
         per_frame_names,
         output_dir / "overlay.mp4",
-        fps=analysis_fps,
+        fps=effective_fps,
     )
 
     video_info = VideoInfo(
@@ -441,7 +450,7 @@ def run_offline_pipeline(
         fps=round(decoded.source_fps, 3),
         width=decoded.width,
         height=decoded.height,
-        analysis_fps=analysis_fps,
+        analysis_fps=effective_fps,
         has_audio=decoded.has_audio,
     )
     analysis_meta = AnalysisMeta(

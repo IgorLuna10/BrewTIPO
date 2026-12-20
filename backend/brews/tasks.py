@@ -1,16 +1,19 @@
-"""Django-Q2 background tasks running the offline vision pipeline."""
+"""Django-Q2 and background-thread tasks running the offline vision pipeline."""
 
 from __future__ import annotations
 
+import gc
 import json
 import logging
+import threading
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from django.conf import settings
-
-logger = logging.getLogger(__name__)
+from django.db import connections
+from django.utils import timezone
+from django_q.tasks import async_task
 
 from brews.models import AnalysisJob, MediaAsset, ObjectPrompt
 from brews.services import storage_service
@@ -25,6 +28,57 @@ from schema.brew_graph import (
 from schema.sensory_log import SensoryLog
 from vision_engine.pipeline import run_offline_pipeline
 from vision_engine.tracker import resolve_sam2_checkpoint
+
+logger = logging.getLogger(__name__)
+
+# Serialize in-process background analyses so Render's 512 MB container never runs 2 at once.
+_ANALYSIS_SEMAPHORE = threading.Semaphore(1)
+_ACTIVE_JOBS_LOCK = threading.Lock()
+_ACTIVE_JOB_IDS: set[str] = set()
+
+
+def is_job_running_locally(job_id: str) -> bool:
+    """Return True if ``job_id`` is currently queued or executing in a local worker thread."""
+    with _ACTIVE_JOBS_LOCK:
+        return job_id in _ACTIVE_JOB_IDS
+
+
+def _run_analysis_in_thread(job_id: str) -> None:
+    try:
+        with _ANALYSIS_SEMAPHORE:
+            try:
+                run_brew_analysis(job_id)
+            except Exception:
+                # run_brew_analysis already persisted job.status = "failed" and logged traceback.
+                pass
+    finally:
+        with _ACTIVE_JOBS_LOCK:
+            _ACTIVE_JOB_IDS.discard(job_id)
+        connections.close_all()
+        gc.collect()
+
+
+def dispatch_brew_analysis(job_id: str) -> None:
+    """Dispatch analysis via background thread (Render single-dyno) or Django-Q2."""
+    if getattr(settings, "BREWTIPO_BACKGROUND_THREADS", False):
+        with _ACTIVE_JOBS_LOCK:
+            if job_id in _ACTIVE_JOB_IDS:
+                return
+            _ACTIVE_JOB_IDS.add(job_id)
+        thread = threading.Thread(
+            target=_run_analysis_in_thread,
+            args=(job_id,),
+            name=f"brewtipo-analysis-{job_id[:8]}",
+            daemon=True,
+        )
+        thread.start()
+        return
+
+    async_task(
+        "brews.tasks.run_brew_analysis",
+        job_id,
+        sync=bool(settings.Q_CLUSTER.get("sync", False)),
+    )
 
 
 def _serialize_method_facts(facts: Any) -> dict[str, Any]:
@@ -41,6 +95,16 @@ def _serialize_method_facts(facts: Any) -> dict[str, Any]:
     return raw
 
 
+def _analysis_limits(tracker_name: str) -> tuple[int, int]:
+    """Return ``(max_long_side, max_frames)`` tuned for low-memory cloud vs local GPU/MPS."""
+    env_long_side = int(getattr(settings, "BREWTIPO_ANALYSIS_MAX_LONG_SIDE", 0) or 0)
+    env_max_frames = int(getattr(settings, "BREWTIPO_ANALYSIS_MAX_FRAMES", 0) or 0)
+    is_mock = tracker_name == "mock"
+    max_long_side = env_long_side if env_long_side > 0 else (480 if is_mock else 960)
+    max_frames = env_max_frames if env_max_frames > 0 else (160 if is_mock else 3600)
+    return max_long_side, max_frames
+
+
 def run_brew_analysis(job_id: str) -> str:
     """Execute offline SAM 2.1 / MockTracker + TIPO + Equipment + BrewNote analysis."""
     job = AnalysisJob.objects.select_related("brew").get(id=job_id)
@@ -54,11 +118,16 @@ def run_brew_analysis(job_id: str) -> str:
 
     try:
         raw_cfg = dict(job.config or {})
-        auto_triggered = bool(raw_cfg.pop("auto_triggered", False))
+        raw_cfg.pop("auto_triggered", None)
         config = AnalyzeRequest.model_validate(raw_cfg)
         raw_asset = brew.media_assets.get(kind="raw_video")
         video_path = Path(settings.MEDIA_ROOT) / raw_asset.relative_path
-        storage_service.ensure_local_file(raw_asset.relative_path, video_path)
+        if not video_path.exists():
+            storage_service.ensure_local_file(raw_asset.relative_path, video_path)
+        if not video_path.exists():
+            raise FileNotFoundError(
+                "Uploaded brew video could not be found on server storage. Please re-upload it."
+            )
         out_dir = brew_media_dir(brew.id)
         prompts = [
             ObjectPromptItem.model_validate(
@@ -69,9 +138,10 @@ def run_brew_analysis(job_id: str) -> str:
 
         tracker_name = config.tracker
         if tracker_name != "mock" and resolve_sam2_checkpoint(tracker_name) is None:
-            # Fall back to lightweight mock tracker only when no SAM 2.1 checkpoint is configured.
-            if auto_triggered:
-                tracker_name = "mock"
+            # Always fall back cleanly when SAM 2.1 weights/runtime are not installed on this host.
+            tracker_name = "mock"
+
+        max_long_side, max_frames = _analysis_limits(tracker_name)
 
         setup = BrewSetup.model_validate(brew.setup or {})
         sensory = SensoryLog.model_validate(brew.sensory) if brew.sensory is not None else None
@@ -82,7 +152,11 @@ def run_brew_analysis(job_id: str) -> str:
         )
 
         def _on_progress(progress: float, stage: str) -> None:
-            AnalysisJob.objects.filter(id=job.id).update(progress=progress, stage=stage)
+            AnalysisJob.objects.filter(id=job.id).update(
+                progress=progress,
+                stage=stage,
+                updated_at=timezone.now(),
+            )
 
         result = run_offline_pipeline(
             video_path=video_path,
@@ -98,6 +172,8 @@ def run_brew_analysis(job_id: str) -> str:
             llm_endpoint=getattr(settings, "BREWTIPO_BREW_NOTE_LLM_ENDPOINT", None),
             llm_model=getattr(settings, "BREWTIPO_BREW_NOTE_LLM_MODEL", None),
             analysis_fps=config.analysis_fps,
+            max_long_side=max_long_side,
+            max_frames=max_frames,
             tau=config.tau,
             n_samples=config.n_samples,
             progress_cb=_on_progress,
@@ -212,10 +288,12 @@ def run_brew_analysis(job_id: str) -> str:
         safe_error = (
             str(exc)
             if getattr(settings, "DEBUG", False)
-            else "Video analysis failed. Please try re-uploading or adjusting prompts."
+            else "Video analysis failed. Please tap Retry analysis or re-upload the video."
         )
         job.status = "failed"
         job.stage = "failed"
         job.error = safe_error
         job.save(update_fields=["status", "stage", "error", "updated_at"])
         raise
+    finally:
+        gc.collect()

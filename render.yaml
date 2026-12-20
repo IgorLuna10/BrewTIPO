@@ -25,6 +25,12 @@ services:
         value: "true"
       - key: BREWTIPO_Q_SYNC
         value: "true"
+      - key: BREWTIPO_BACKGROUND_THREADS
+        value: "true"
+      - key: BREWTIPO_ANALYSIS_MAX_LONG_SIDE
+        value: "480"
+      - key: BREWTIPO_ANALYSIS_MAX_FRAMES
+        value: "160"
       - key: BREWTIPO_SECRET_KEY
         generateValue: true
       - key: BREWTIPO_FRONTEND_URL

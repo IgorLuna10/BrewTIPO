@@ -932,3 +932,79 @@ def test_cookieless_mobile_bearer_token_auth_media_token_and_revocation(
     assert out.json()["authenticated"] is False
     assert Client().get("/api/brews", **new_auth_hdr).status_code == 401
     assert Client().get(f"{media_url}?mt={new_media_token}").status_code == 401
+
+
+@pytest.mark.django_db
+def test_stale_running_job_is_auto_reaped_and_can_be_retried(tmp_path: Path, settings: Any) -> None:
+    """An orphaned 29% running job (e.g. after worker OOM) must auto-fail so Retry works."""
+    cache.clear()
+    mail.outbox.clear()
+    settings.MEDIA_ROOT = tmp_path / "media"
+    settings.BREWTIPO_ANALYSIS_STALE_TIMEOUT_S = 60
+
+    client = Client()
+    _register_and_verify(
+        client,
+        email="retry.user@brewtipo.test",
+        username="retry_user",
+        password="RetryStrongPassword123!",
+    )
+    brew_id = client.post(
+        "/api/brews",
+        data=json.dumps({"label": "Stuck Brew", "setup": {}}),
+        content_type="application/json",
+    ).json()["brew_id"]
+
+    brew = Brew.objects.get(id=brew_id)
+    MediaAsset.objects.create(
+        brew=brew,
+        kind="raw_video",
+        relative_path=f"brews/{brew_id}/raw_video.mp4",
+        content_type="video/mp4",
+        size_bytes=1234,
+    )
+    stale_job = AnalysisJob.objects.create(
+        brew=brew,
+        status="running",
+        progress=0.05,
+        stage="decoding_video",
+    )
+    # Backdate updated_at past the stale timeout to simulate an OOM-killed worker
+    AnalysisJob.objects.filter(id=stale_job.id).update(
+        updated_at=timezone.now() - timedelta(minutes=10)
+    )
+
+    polled = client.get(f"/api/jobs/{stale_job.id}")
+    assert polled.status_code == 200
+    polled_body = polled.json()
+    assert polled_body["status"] == "failed"
+    assert "Retry analysis" in (polled_body["error"] or "")
+
+    # Queueing a new job now creates a fresh job instead of returning the dead 29% one
+    next_job = brew_service.queue_analysis_job(brew, AnalyzeRequest())
+    assert next_job.job_id != stale_job.id
+    assert next_job.status == "queued"
+
+
+def test_decoder_adapts_fps_to_fit_max_frames_budget(tmp_path: Path) -> None:
+    """Long videos must adapt sampling fps so RAM stays bounded by max_frames."""
+    import numpy as np
+
+    from vision_engine.decoder import decode_sampled_frames
+    from vision_engine.render import render_overlay_video
+
+    # Create a 3-second synthetic 30-frame video (10 fps) at 640x360
+    synth_frames = [np.full((360, 640, 3), idx * 8 % 255, dtype=np.uint8) for idx in range(30)]
+    video_path = tmp_path / "sample.mp4"
+    render_overlay_video(synth_frames, {}, {}, video_path, fps=10.0)
+
+    decoded = decode_sampled_frames(
+        video_path,
+        analysis_fps=10.0,
+        max_long_side=320,
+        max_frames=6,
+    )
+    assert len(decoded.frames) <= 6
+    assert max(decoded.width, decoded.height) <= 320
+    # Must span most of the video rather than stopping after 0.6s
+    assert decoded.timestamps_s[-1] >= 1.5

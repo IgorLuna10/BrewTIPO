@@ -342,6 +342,26 @@ export default function BrewPage() {
         {error && <div className="bt-error">{error}</div>}
         {statusMsg && <div className="bt-success">{statusMsg}</div>}
 
+        {brew.latest_job?.status === "failed" && rawMedia && (
+          <div
+            className="bt-error"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ flex: 1, minWidth: 200 }}>
+              {brew.latest_job.error || "Video analysis did not complete."}
+            </div>
+            <button type="button" className="bt-btn sm yellow" onClick={handleReanalyze}>
+              Retry analysis
+            </button>
+          </div>
+        )}
+
         {brew.tracker_name === "mock_tracker" && (
           <div className="bt-card yellow" style={{ padding: "10px 14px", marginBottom: 14, fontSize: 13.5, fontWeight: 600 }}>
             Analyzed with <strong>Mock tracker</strong> (configure <code>BREWTIPO_SAM2_CHECKPOINT</code> on your Mac for real SAM 2.1 tracking).

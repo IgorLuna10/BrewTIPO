@@ -158,6 +158,14 @@ BREWTIPO_TRUST_PROXY_HEADERS = os.environ.get(
 BREWTIPO_AUTO_ANALYZE_ON_UPLOAD = os.environ.get(
     "BREWTIPO_AUTO_ANALYZE_ON_UPLOAD", "true"
 ).lower() in ("1", "true", "yes")
+BREWTIPO_BACKGROUND_THREADS = os.environ.get("BREWTIPO_BACKGROUND_THREADS", "false").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+BREWTIPO_ANALYSIS_MAX_LONG_SIDE = int(os.environ.get("BREWTIPO_ANALYSIS_MAX_LONG_SIDE", "0"))
+BREWTIPO_ANALYSIS_MAX_FRAMES = int(os.environ.get("BREWTIPO_ANALYSIS_MAX_FRAMES", "0"))
+BREWTIPO_ANALYSIS_STALE_TIMEOUT_S = int(os.environ.get("BREWTIPO_ANALYSIS_STALE_TIMEOUT_S", "180"))
 BREWTIPO_BREW_NOTE_LLM_ENABLED = os.environ.get(
     "BREWTIPO_BREW_NOTE_LLM_ENABLED", "false"
 ).lower() in ("1", "true", "yes")
