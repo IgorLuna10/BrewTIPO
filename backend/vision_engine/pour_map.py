@@ -361,47 +361,152 @@ def _sample_probe_frames(
         container.close()
 
 
-def _detect_spout_mask(
+def _detect_spout_and_tip(
     pf: np.ndarray,
     prev_pf: np.ndarray,
     bg_patch: np.ndarray,
     ref_patch: np.ndarray,
     impact_mask: np.ndarray,
     search_collar: np.ndarray,
-) -> np.ndarray:
-    """Suppress a dark kettle gooseneck spout entering across the white paper collar.
+    outer_entry_ring: np.ndarray,
+    c_roi: float,
+) -> tuple[np.ndarray, tuple[float, float, float, float] | None]:
+    """Suppress a dark kettle gooseneck spout and extract its tip & pointing vector.
 
-    Without spout suppression, a matte-black metal spout hovering over bright coffee
-    foam creates much larger frame-to-frame luminance jumps along its resting shaft
-    than the water splash itself, pulling the pour map toward the kettle's entry side.
+    Spout seeds are restricted to pixels that were bright white paper in ``ref_patch``
+    (>= 140 luma) and touch the outer entry ring, so the static dark ceramic dripper
+    base can never mimic a kettle spout. Returns ``(dilated_spout_mask, tip_info)``.
     """
     outside_bed = search_collar & (~impact_mask)
+    white_paper_collar = outside_bed & (ref_patch >= 140.0)
+    paper_cont_zone = outside_bed & (ref_patch >= 120.0)
 
-    def _single_frame_spout(frame_f: np.ndarray) -> np.ndarray:
-        # On the bright white paper collar, a dark spout drops brightness >= 32 vs calm ref.
-        collar_dark = outside_bed & ((ref_patch - frame_f) >= 32.0) & (frame_f < 135.0)
+    def _single_frame(frame_f: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
+        collar_dark = white_paper_collar & ((ref_patch - frame_f) >= 42.0) & (frame_f < 125.0)
         if int(np.count_nonzero(collar_dark)) < 8:
-            return np.zeros(impact_mask.shape, dtype=np.uint8)
-        # Inside the coffee bed, mask only dark pixels that suddenly darken vs running bg
-        # AND connect directly to the dark spout silhouette crossing the paper collar.
+            return np.zeros(impact_mask.shape, dtype=np.uint8), None
+        paper_cont = paper_cont_zone & ((ref_patch - frame_f) >= 34.0) & (frame_f < 125.0)
         bed_dark = impact_mask & ((bg_patch - frame_f) >= 20.0) & (frame_f < 92.0)
-        cand = (collar_dark | bed_dark).astype(np.uint8)
+        cand = (collar_dark | paper_cont | bed_dark).astype(np.uint8)
         num_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(cand)
         out = np.zeros_like(cand)
+        best_comp: np.ndarray | None = None
+        best_score = 0
         for lbl in range(1, num_lbl):
             if int(stats[lbl, cv2.CC_STAT_AREA]) < 14:
                 continue
             comp = labels == lbl
-            if int(np.count_nonzero(comp & collar_dark)) >= 8:
+            seed_px = int(np.count_nonzero(comp & collar_dark))
+            if seed_px >= 8:
                 out[comp] = 1
-        return out
+                # Tip tracking requires the dark silhouette to enter from the outer rim
+                # so isolated inner paper shadows never steer the landing prior.
+                if seed_px >= 14 and np.any(comp & outer_entry_ring) and seed_px > best_score:
+                    best_score = seed_px
+                    best_comp = comp
+        return out, best_comp
 
-    spout = np.bitwise_or(_single_frame_spout(pf), _single_frame_spout(prev_pf))
+    sp_now, best_now = _single_frame(pf)
+    sp_prev, _ = _single_frame(prev_pf)
+    spout = np.bitwise_or(sp_now, sp_prev)
+
+    tip_info: tuple[float, float, float, float] | None = None
+    if best_now is not None:
+        ys, xs = np.where(best_now)
+        d_center = np.hypot(xs - c_roi, ys - c_roi)
+        outer_q = float(np.percentile(d_center, 80))
+        base_m = d_center >= outer_q
+        base_x = float(np.mean(xs[base_m]))
+        base_y = float(np.mean(ys[base_m]))
+
+        d_from_base = np.hypot(xs - base_x, ys - base_y)
+        tip_thr = float(np.percentile(d_from_base, 92))
+        tip_m = d_from_base >= tip_thr
+        tip_x = float(np.mean(xs[tip_m]))
+        tip_y = float(np.mean(ys[tip_m]))
+
+        vx, vy = tip_x - base_x, tip_y - base_y
+        v_norm = float(np.hypot(vx, vy))
+        if v_norm > 3.0:
+            tip_info = (tip_x, tip_y, vx / v_norm, vy / v_norm)
+
     if np.any(spout):
         # Dilate by 4 px to erase both leading and trailing motion edges of the spout shaft.
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
         spout = cv2.dilate(spout, kernel, iterations=1)
-    return spout.astype(bool)
+    return spout.astype(bool), tip_info
+
+
+def _build_landing_prior(
+    tip_info: tuple[float, float, float, float] | None,
+    xx: np.ndarray,
+    yy: np.ndarray,
+    roi_size: int,
+    c_roi: float,
+    bed_rx: float,
+    bed_ry: float,
+) -> np.ndarray:
+    """Soft Gaussian spatial prior centered where gravity + spout arc drop water on the bed.
+
+    Falls back to uniform ``1.0`` whenever no dark spout tip is visible (e.g. overhead
+    views, silver/white kettles, or synthetic test fixtures).
+    """
+    if tip_info is None:
+        return np.ones((roi_size, roi_size), dtype=np.float32)
+
+    tip_x, tip_y, ux, uy = tip_info
+    r_tip = float(np.hypot((tip_x - c_roi) / max(1.0, bed_rx), (tip_y - c_roi) / max(1.0, bed_ry)))
+    if r_tip <= 1.15:
+        land_x = tip_x + ux * (0.28 * bed_rx)
+        land_y = tip_y + max(0.0, uy) * (0.16 * bed_ry) + 0.14 * bed_ry
+        sig_x = 0.58 * bed_rx
+        sig_y = 0.62 * bed_ry
+        floor_w = 0.20
+    else:
+        land_x = tip_x + ux * (0.55 * bed_rx)
+        land_y = tip_y + max(0.25, uy) * (0.55 * bed_ry) + 0.35 * bed_ry
+        sig_x = 0.72 * bed_rx
+        sig_y = 0.85 * bed_ry
+        floor_w = 0.28
+
+    dx_n = (land_x - c_roi) / max(1.0, bed_rx)
+    dy_n = (land_y - c_roi) / max(1.0, bed_ry)
+    dn = float(np.hypot(dx_n, dy_n))
+    if dn > 0.90:
+        land_x = c_roi + (dx_n / dn) * 0.90 * bed_rx
+        land_y = c_roi + (dy_n / dn) * 0.90 * bed_ry
+
+    g = np.exp(-0.5 * (((xx - land_x) / sig_x) ** 2 + ((yy - land_y) / sig_y) ** 2)).astype(
+        np.float32
+    )
+    return (floor_w + (1.0 - floor_w) * g).astype(np.float32)
+
+
+def _zero_lag_smooth_samples(samples: list[PourSample], fps: float) -> list[PourSample]:
+    """Zero-phase forward-backward EMA smoother (0 ms lag on circular post-video pours)."""
+    if len(samples) < 3:
+        return list(samples)
+    alpha_n = compute_ema_alpha(fps, tau_s=0.085)
+    alpha_j = compute_ema_alpha(fps, tau_s=0.28)
+
+    fx: list[float] = [samples[0].nx]
+    fy: list[float] = [samples[0].ny]
+    for s in samples[1:]:
+        jump = float(np.hypot(s.nx - fx[-1], s.ny - fy[-1]))
+        alpha = alpha_j if jump > 0.65 else alpha_n
+        fx.append((1.0 - alpha) * fx[-1] + alpha * s.nx)
+        fy.append((1.0 - alpha) * fy[-1] + alpha * s.ny)
+
+    bx = [0.0] * len(samples)
+    by = [0.0] * len(samples)
+    bx[-1], by[-1] = fx[-1], fy[-1]
+    for idx in range(len(samples) - 2, -1, -1):
+        jump = float(np.hypot(fx[idx] - bx[idx + 1], fy[idx] - by[idx + 1]))
+        alpha = alpha_j if jump > 0.65 else alpha_n
+        bx[idx] = (1.0 - alpha) * bx[idx + 1] + alpha * fx[idx]
+        by[idx] = (1.0 - alpha) * by[idx + 1] + alpha * fy[idx]
+
+    return [PourSample(s.frame_idx, s.t_s, bx[i], by[i], s.strength) for i, s in enumerate(samples)]
 
 
 def _extract_patch(img: np.ndarray, cx: float, cy: float, roi_size: int) -> np.ndarray:
@@ -694,9 +799,10 @@ def analyze_pour_map(
     ref_out_z = ref_out - ref_out.mean()
     ref_out_norm = float(np.linalg.norm(ref_out_z)) + 1e-6
 
-    # Pass 3: Frame-Rate-Invariant Occlusion Gate + Spout-Suppressed 100ms Water-Impact Detection
+    # Pass 3: Frame-Rate-Invariant Occlusion Gate + Spout-Guided Signed Water-Impact Detection
     _report(0.60, "mapping_water_impacts")
     lag_k = compute_lag_frames(actual_fps)
+    lag_loc = max(1, int(round(0.067 * max(1.0, actual_fps))))
     bg_alpha = compute_ema_alpha(actual_fps, tau_s=1.20)
     bg_patch = patches[0].astype(np.float32)
 
@@ -704,8 +810,11 @@ def analyze_pour_map(
     valid_lock = np.zeros(total_frames, dtype=bool)
     impact_area_px = max(1, int(np.count_nonzero(impact_mask)))
     search_collar = (
-        ((xx - c_roi) / (bed_rx * 1.55)) ** 2 + ((yy - c_roi) / (bed_ry * 1.55)) ** 2
+        ((xx - c_roi) / (bed_rx * 1.85)) ** 2 + ((yy - c_roi) / (bed_ry * 1.85)) ** 2
     ) <= 1.0
+    outer_entry_ring = search_collar & (
+        (((xx - c_roi) / (bed_rx * 1.40)) ** 2 + ((yy - c_roi) / (bed_ry * 1.40)) ** 2) >= 1.0
+    )
 
     for idx, patch in enumerate(patches):
         t_s = timestamps_s[idx]
@@ -737,28 +846,47 @@ def analyze_pour_map(
         spout_mask = np.zeros_like(impact_mask, dtype=bool)
         if idx >= lag_k and is_locked:
             prev_pf = patches[idx - lag_k].astype(np.float32)
-            diff = cv2.absdiff(patch, patches[idx - lag_k]).astype(np.float32)
+            diff_gate = cv2.absdiff(patch, patches[idx - lag_k]).astype(np.float32)
+            diff_loc = cv2.absdiff(patch, patches[idx - lag_loc]).astype(np.float32)
             # Median rim error ignores the narrow gooseneck spout crossing ~10% of the paper rim.
-            rim_err = float(np.median(diff[rim_mask]))
+            rim_err = float(np.median(diff_gate[rim_mask]))
 
-            spout_mask = _detect_spout_mask(
-                pf, prev_pf, bg_patch, ref_patch, impact_mask, search_collar
+            spout_mask, tip_info = _detect_spout_and_tip(
+                pf,
+                prev_pf,
+                bg_patch,
+                ref_patch,
+                impact_mask,
+                search_collar,
+                outer_entry_ring,
+                c_roi,
             )
             clean_bed_mask = impact_mask & (~spout_mask)
             clean_bed_f = clean_bed_mask.astype(np.float32)
 
-            bed_diff = diff * clean_bed_f
-            bed_blur = cv2.GaussianBlur(bed_diff, (9, 9), 0) * clean_bed_f
+            bed_diff_gate = diff_gate * clean_bed_f
+            bed_blur = cv2.GaussianBlur(bed_diff_gate, (9, 9), 0) * clean_bed_f
             max_bed = float(bed_blur.max())
 
+            # Signed splash/dimple localization: bright splash on dark grounds + dark jet dimple
+            # punching through bright crema/foam, steered by the spout-tip landing cone.
+            landing_prior = _build_landing_prior(tip_info, xx, yy, roi_size, c_roi, bed_rx, bed_ry)
+            bed_med_luma = (
+                float(np.median(bg_patch[clean_bed_mask])) if np.any(clean_bed_mask) else 90.0
+            )
+            dimple_weight = float(np.clip((bed_med_luma - 95.0) / 55.0, 0.0, 1.0))
             bright_delta = np.clip(pf - bg_patch, 0.0, 255.0) * clean_bed_f
+            dimple_delta = np.clip(bg_patch - pf, 0.0, 255.0) * clean_bed_f * dimple_weight
+            surface_boost = 1.0 + (bright_delta + 0.65 * dimple_delta) / 28.0
+
+            loc_diff = diff_loc * clean_bed_f
             impact_map = (
-                cv2.GaussianBlur(bed_diff * (1.0 + bright_delta / 28.0), (9, 9), 0) * clean_bed_f
+                cv2.GaussianBlur(loc_diff * surface_boost, (5, 5), 0) * clean_bed_f * landing_prior
             )
             max_imp = float(impact_map.max())
 
-            if rim_err < 5.5 and max_bed >= 10.5 and max_bed > rim_err * 3.0:
-                thresh = max(8.0, max_imp * 0.66)
+            if rim_err < 5.5 and max_bed >= 10.5 and max_bed > rim_err * 3.0 and max_imp > 0.0:
+                thresh = max(8.0, max_imp * 0.72)
                 hot = (impact_map >= thresh) & clean_bed_mask
                 hy, hx = np.where(hot)
                 area_frac = len(hx) / impact_area_px
@@ -782,12 +910,10 @@ def analyze_pour_map(
     # Free grayscale patches now that impact detection is complete.
     del patches
 
-    # Pass 4: Time-Invariant Episode Validation, Smoothing & Pattern Classification
+    # Pass 4: Time-Invariant Episode Validation, Zero-Lag Smoothing & Pattern Classification
     _report(0.74, "classifying_pour_patterns")
     min_samples = compute_min_episode_samples(actual_fps)
     trim_n = compute_trim_frames(actual_fps)
-    alpha_normal = compute_ema_alpha(actual_fps, tau_s=0.144)
-    alpha_jump = compute_ema_alpha(actual_fps, tau_s=0.45)
 
     episodes_out: list[PourMapEpisode] = []
     episode_samples_by_frame: dict[int, tuple[PourSample, str, tuple[int, int, int]]] = {}
@@ -829,15 +955,8 @@ def analyze_pour_map(
                 trimmed.pop()
                 trimmed_tail += 1
 
-            # Time-constant jump-aware EMA smoothing
-            smoothed: list[PourSample] = []
-            sx, sy = trimmed[0].nx, trimmed[0].ny
-            for s in trimmed:
-                jump = float(np.hypot(s.nx - sx, s.ny - sy))
-                alpha = alpha_jump if (jump > 0.65 and smoothed) else alpha_normal
-                sx = (1.0 - alpha) * sx + alpha * s.nx
-                sy = (1.0 - alpha) * sy + alpha * s.ny
-                smoothed.append(PourSample(s.frame_idx, s.t_s, sx, sy, s.strength))
+            # Zero-lag bidirectional post-video smoothing (eliminates causal chase lag!)
+            smoothed = _zero_lag_smooth_samples(trimmed, actual_fps)
 
             label = "Bloom" if gi == 0 else f"Pour {gi}"
             col_rgb = EPISODE_PALETTE_RGB[gi % len(EPISODE_PALETTE_RGB)]

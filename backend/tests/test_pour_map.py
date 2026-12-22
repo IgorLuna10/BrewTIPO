@@ -354,3 +354,30 @@ def test_pour_map_cloud_limits_ignore_legacy_mock_caps(settings: Any) -> None:
     settings.BREWTIPO_POUR_MAP_MAX_FRAMES = 6000
     assert _analysis_limits("pour_map") == (640, 6000)
     assert _analysis_limits("mock") == (360, 90)
+
+
+def test_zero_lag_smoother_and_landing_prior() -> None:
+    from vision_engine.pour_map import (
+        PourSample,
+        _build_landing_prior,
+        _zero_lag_smooth_samples,
+    )
+
+    # Zero-lag smoother preserves peak timing of a symmetric wave (0 phase shift).
+    n = 41
+    samples = [
+        PourSample(i, i / 30.0, float(np.sin(np.pi * i / (n - 1))), 0.0, 1.5) for i in range(n)
+    ]
+    smoothed = _zero_lag_smooth_samples(samples, fps=30.0)
+    peak_idx = int(np.argmax([s.nx for s in smoothed]))
+    assert abs(peak_idx - (n // 2)) <= 1
+
+    # Landing prior falls back to uniform 1.0 when no dark spout tip is visible.
+    yy, xx = np.ogrid[:160, :160]
+    uniform = _build_landing_prior(None, xx, yy, 160, 80.0, 30.0, 30.0)
+    assert float(uniform.min()) == 1.0 and float(uniform.max()) == 1.0
+
+    # When spout tip points left from right side, prior peaks ahead of tip inside bed.
+    guided = _build_landing_prior((105.0, 78.0, -1.0, 0.0), xx, yy, 160, 80.0, 30.0, 30.0)
+    assert 0.19 <= float(guided.min()) <= 0.30
+    assert float(guided.max()) >= 0.98
