@@ -21,6 +21,7 @@ from schema.brew_graph import (
     DetectedEquipmentItem,
     EquipmentCategory,
     MeasurementTag,
+    PourMapResult,
 )
 from schema.sensory_log import SensoryLog
 
@@ -154,6 +155,7 @@ def _build_summary(
     facts: BrewMethodFacts,
     detected_equipment: Sequence[DetectedEquipmentItem],
     setup: BrewSetup | None,
+    pour_map: PourMapResult | None = None,
 ) -> str:
     equip_parts = _equipment_summary_parts(detected_equipment, setup)
     prefix = f"{', '.join(equip_parts)}. " if equip_parts else ""
@@ -175,6 +177,13 @@ def _build_summary(
             method_clauses.append(f"{facts.pour_count} pours")
     else:
         method_clauses.append("pour events unknown")
+
+    if pour_map is not None and pour_map.episodes:
+        pat_label = pour_map.overall_pattern.value.replace("_", " ")
+        method_clauses.append(
+            f"{pour_map.bed_coverage_pct:.0f}% bed coverage "
+            f"({pat_label}, {pour_map.wall_pct:.0f}% wall)"
+        )
 
     if facts.drawdown_end_s is not None:
         method_clauses.append(f"drawdown ended at {_fmt_mmss(facts.drawdown_end_s)}")
@@ -238,8 +247,51 @@ def _build_suggestions(
     facts: BrewMethodFacts,
     detected_equipment: Sequence[DetectedEquipmentItem],
     sensory: SensoryLog | None,
+    pour_map: PourMapResult | None = None,
 ) -> list[BrewNoteSuggestion]:
     suggestions: list[BrewNoteSuggestion] = []
+
+    if pour_map is not None and pour_map.episodes:
+        if pour_map.wall_pct >= 15.0:
+            suggestions.append(
+                BrewNoteSuggestion(
+                    text=(
+                        f"{pour_map.wall_pct:.0f}% of water hit the outer filter wall—keep the "
+                        "stream inside the 75% ring to reduce bypass."
+                    ),
+                    based_on=[
+                        f"wall_pct={pour_map.wall_pct}",
+                        f"coverage={pour_map.bed_coverage_pct}",
+                    ],
+                )
+            )
+        elif pour_map.bed_coverage_pct < 35.0:
+            suggestions.append(
+                BrewNoteSuggestion(
+                    text=(
+                        f"Water covered {pour_map.bed_coverage_pct:.0f}% of the coffee bed—"
+                        "try wider slow circles across the mid-ring for more even saturation."
+                    ),
+                    based_on=[
+                        f"bed_coverage_pct={pour_map.bed_coverage_pct}",
+                        f"center_pct={pour_map.center_pct}",
+                    ],
+                )
+            )
+        elif pour_map.evenness_score < 58.0 and pour_map.quadrant_pct:
+            hottest = max(pour_map.quadrant_pct.items(), key=lambda kv: kv[1])
+            suggestions.append(
+                BrewNoteSuggestion(
+                    text=(
+                        f"Pour distribution favored the {hottest[0]} quadrant ({hottest[1]:.0f}%)—"
+                        "balance your circular sweep across the opposite side of the bed."
+                    ),
+                    based_on=[
+                        f"evenness_score={pour_map.evenness_score}",
+                        f"quadrant_{hottest[0]}={hottest[1]}",
+                    ],
+                )
+            )
 
     if sensory is not None:
         sweetness_low = (
@@ -468,15 +520,16 @@ def build_brew_note(
     sensory: SensoryLog | None = None,
     setup: BrewSetup | None = None,
     bean_comparison: BeanComparison | None = None,
+    pour_map: PourMapResult | None = None,
     existing_feedback: dict[str, bool | None] | None = None,
     llm_rewrite: bool = False,
     llm_endpoint: str | None = None,
     llm_model: str | None = None,
 ) -> BrewNote:
     """Build a deterministic template ``BrewNote`` with optional strict-JSON LLM rewrite."""
-    summary = _build_summary(facts, detected_equipment, setup)
+    summary = _build_summary(facts, detected_equipment, setup, pour_map=pour_map)
     timeline = _build_timeline(facts)
-    suggestions = _build_suggestions(facts, detected_equipment, sensory)
+    suggestions = _build_suggestions(facts, detected_equipment, sensory, pour_map=pour_map)
     plan_vs_actual = build_plan_vs_actual(facts, setup)
     generated_by = "template"
 

@@ -89,6 +89,7 @@
     "mid_pour": null
   },
   "label": "2026-11-25 Switch #1",
+  "pour_map": null,
   "process_steps": [
     {
       "avg_flow_gs": null,

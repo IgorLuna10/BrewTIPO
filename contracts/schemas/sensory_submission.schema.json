@@ -30,7 +30,7 @@
     },
     "SensoryRatings": {
       "additionalProperties": false,
-      "description": "Tasting ratings supporting both SCA CVA 1-9 liking (v2.0) and 1-5 quick mobile scale (v2.2).",
+      "description": "Tasting ratings for SCA CVA 1-9 liking (v2.0) and 1-5 quick mobile scale (v2.2).",
       "properties": {
         "acidity": {
           "maximum": 9,

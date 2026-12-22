@@ -143,6 +143,7 @@
     }
   ],
   "needs_manual_prompts": false,
+  "pour_map": null,
   "process_steps": [
     {
       "avg_flow_gs": null,

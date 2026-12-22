@@ -37,6 +37,15 @@ export const PourPatternSchema = z.enum([
   "none",
   "unknown",
 ]);
+export const PourMapPatternSchema = z.enum([
+  "center",
+  "circular",
+  "spiral_out",
+  "spiral_in",
+  "wall_bypass",
+  "mixed",
+]);
+export const GeometryProfileSchema = z.enum(["conical", "flat_bottom"]);
 
 export const EquipmentCategorySchema = z.enum([
   "dripper",
@@ -331,6 +340,56 @@ export const ProvenanceSchema = z
   })
   .strict();
 
+export const BedGeometrySchema = z
+  .object({
+    cone_center: z.tuple([z.number(), z.number()]),
+    cone_radii: z.tuple([z.number(), z.number()]),
+    bed_center: z.tuple([z.number(), z.number()]),
+    bed_radii: z.tuple([z.number(), z.number()]),
+    parallax_shift_px: z.tuple([z.number(), z.number()]).default([0, 0]),
+    angle_deg: z.number().default(0),
+    confidence: z.number().min(0).max(1),
+    localizer: z.string().min(1),
+  })
+  .strict();
+
+export const PourMapEpisodeSchema = z
+  .object({
+    label: z.string().min(1),
+    start_s: z.number().min(0),
+    end_s: z.number().min(0),
+    duration_s: z.number().min(0),
+    sample_count: z.number().int().min(0),
+    center_pct: z.number().min(0).max(100),
+    mid_ring_pct: z.number().min(0).max(100),
+    wall_pct: z.number().min(0).max(100),
+    pattern: PourMapPatternSchema.default("mixed"),
+    net_rotations: z.number().min(0).default(0),
+    mean_radius: z.number().min(0).max(1.5).default(0),
+    radial_std: z.number().min(0).max(1.5).default(0),
+    radial_trend: z.number().default(0),
+    color_hex: z.string().min(4).max(9).default("#FFD23F"),
+    points: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).default([]),
+  })
+  .strict();
+
+export const PourMapResultSchema = z
+  .object({
+    fps: z.number().positive().max(240),
+    geometry_profile: GeometryProfileSchema.default("conical"),
+    bed_geometry: BedGeometrySchema,
+    bed_coverage_pct: z.number().min(0).max(100),
+    center_pct: z.number().min(0).max(100),
+    mid_ring_pct: z.number().min(0).max(100),
+    wall_pct: z.number().min(0).max(100),
+    overall_pattern: PourMapPatternSchema.default("mixed"),
+    total_samples: z.number().int().min(0),
+    quadrant_pct: z.record(z.string(), z.number()).default({}),
+    evenness_score: z.number().min(0).max(100).default(0),
+    episodes: z.array(PourMapEpisodeSchema).default([]),
+  })
+  .strict();
+
 export const BrewGraphSchema = z
   .object({
     schema_version: z.enum(["2.0", "2.1", "2.2"]),
@@ -341,6 +400,7 @@ export const BrewGraphSchema = z
     setup: BrewSetupSchema.default({}),
     detected_equipment: z.array(DetectedEquipmentItemSchema).default([]),
     brew_note: BrewNoteSchema.nullable().optional(),
+    pour_map: PourMapResultSchema.nullable().optional(),
     state_graph: BrewStateGraphSchema,
     process_steps: z.array(ProcessStepSchema),
     telemetry: TelemetryRefSchema,
@@ -415,7 +475,14 @@ export const ObjectPromptItemSchema = z
 
 export const MediaAssetOutSchema = z
   .object({
-    kind: z.enum(["raw_video", "bed_photo", "overlay_video", "masks_rle", "telemetry_csv"]),
+    kind: z.enum([
+      "raw_video",
+      "bed_photo",
+      "overlay_video",
+      "pour_map_png",
+      "masks_rle",
+      "telemetry_csv",
+    ]),
     url: z.string(),
     content_type: z.string(),
     size_bytes: z.number().int().min(0),
@@ -466,6 +533,7 @@ export const BrewDetailSchema = z
     setup: BrewSetupSchema,
     detected_equipment: z.array(DetectedEquipmentItemSchema).default([]),
     brew_note: BrewNoteSchema.nullable().optional(),
+    pour_map: PourMapResultSchema.nullable().optional(),
     needs_manual_prompts: z.boolean().default(false),
     graph: BrewStateGraphSchema,
     process_steps: z.array(ProcessStepSchema),

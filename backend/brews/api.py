@@ -66,9 +66,17 @@ from schema.api import (
     SensorySubmission,
     SuggestionFeedbackPayload,
 )
-from schema.brew_graph import BrewNote, DetectedEquipmentItem, MyGearProfile, ProcessStep
+from schema.brew_graph import (
+    BrewNote,
+    BrewSetup,
+    DetectedEquipmentItem,
+    MyGearProfile,
+    PourMapResult,
+    ProcessStep,
+)
 from schema.sensory_log import SensoryLog
 from vision_engine.decoder import extract_jpeg_frame
+from vision_engine.pour_map_pdf import build_pdf_filename, render_single_page_pour_map_pdf
 
 api = NinjaAPI(
     title="BrewTIPO API",
@@ -756,6 +764,55 @@ def get_media_endpoint(request: HttpRequest, brew_id: str, kind: str) -> HttpRes
     resp["Content-Length"] = str(file_size)
     resp["Accept-Ranges"] = "bytes"
     resp["Cache-Control"] = "private, max-age=300"
+    return resp
+
+
+@api.get("/brews/{brew_id}/pour-map.pdf", auth=local_media_auth)
+def get_pour_map_pdf_endpoint(
+    request: HttpRequest,
+    brew_id: str,
+    inline: bool = False,
+) -> HttpResponse:
+    """Generate and return a standalone single-page A4 Pour Map PDF report for a brew."""
+    brew = _get_owned_brew(request, brew_id)
+    if not brew.pour_map:
+        raise HttpError(404, "Pour map is not available for this brew yet.")
+
+    pour_map = PourMapResult.model_validate(brew.pour_map)
+    setup = BrewSetup.model_validate(brew.setup) if brew.setup else None
+
+    png_path: Path | None = None
+    png_asset = brew.media_assets.filter(kind="pour_map_png").first()
+    if png_asset is not None:
+        candidate = (Path(settings.MEDIA_ROOT) / png_asset.relative_path).resolve()
+        allowed_dir = brew_service.brew_media_dir(brew.id).resolve()
+        if candidate.is_relative_to(allowed_dir):
+            if candidate.exists() or storage_service.ensure_local_file(
+                png_asset.relative_path, candidate
+            ):
+                png_path = candidate
+
+    created_label = (
+        timezone.localtime(brew.created_at).strftime("%Y-%m-%d")
+        if brew.created_at is not None
+        else None
+    )
+    raw_total = (brew.method_facts or {}).get("total_brew_time_s")
+    total_brew_time_s = float(raw_total) if isinstance(raw_total, (int, float)) else None
+    pdf_bytes = render_single_page_pour_map_pdf(
+        brew_label=brew.label,
+        pour_map=pour_map,
+        setup=setup,
+        pour_map_png_path=png_path,
+        total_brew_time_s=total_brew_time_s,
+        created_at_label=created_label,
+    )
+    filename = build_pdf_filename(brew.label)
+    disposition = "inline" if inline else "attachment"
+    resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+    resp["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+    resp["Content-Length"] = str(len(pdf_bytes))
+    resp["Cache-Control"] = "private, max-age=120"
     return resp
 
 

@@ -43,8 +43,14 @@ function stepStateForProgress(uploadPct, job) {
   let headline = "tracking the pour…";
   if (stage === "queued" || stage === "starting") {
     headline = "starting analysis…";
-  } else if (stage === "decoding_video") {
-    headline = "decoding brew video…";
+  } else if (stage === "decoding_video" || stage === "locating_dripper") {
+    headline = "locating your dripper…";
+  } else if (stage === "stabilizing_dripper" || stage === "locking_coffee_bed") {
+    headline = "locking onto the coffee bed…";
+  } else if (stage === "mapping_water_impacts") {
+    headline = "mapping where water landed…";
+  } else if (stage === "classifying_pour_patterns" || stage === "rendering_pour_map") {
+    headline = "building your pour map…";
   } else if (stage === "auto_prompting" || stage === "initializing_tracker") {
     headline = "finding dripper and kettle…";
   } else if (stage === "rendering_overlay") {
@@ -167,12 +173,15 @@ export default function ProgressPage() {
   }
 
   const view = stepStateForProgress(uploadPct, job);
+  const isPourMap = Boolean(trackerName && trackerName.startsWith("pour_map:"));
   const isSam2 = Boolean(trackerName && trackerName.includes("sam2"));
-  const trackerPillLabel = isSam2
-    ? "SAM 2.1 tracker"
-    : trackerName === "mock_tracker"
-      ? "Cloud analyzer"
-      : "Analyzing video";
+  const trackerPillLabel = isPourMap
+    ? "Pour Map tracker"
+    : isSam2
+      ? "SAM 2.1 tracker"
+      : trackerName === "mock_tracker"
+        ? "Cloud analyzer"
+        : "Pour Map engine";
 
   return (
     <div className="cobalt-screen">
@@ -190,7 +199,7 @@ export default function ProgressPage() {
           <span className="font-display" style={{ fontSize: 20, color: "#FFFFFF" }}>
             BrewTIPO
           </span>
-          <span className={`bt-pill ${isSam2 ? "mint" : "yellow"}`} style={{ fontSize: 12.5 }}>
+          <span className={`bt-pill ${isPourMap || isSam2 ? "mint" : "yellow"}`} style={{ fontSize: 12.5 }}>
             {trackerPillLabel}
           </span>
         </div>

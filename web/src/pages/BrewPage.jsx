@@ -18,6 +18,7 @@ import {
   UploadIcon,
 } from "../components/Icons.jsx";
 import PhaseEditor from "../components/PhaseEditor.jsx";
+import PourCoverageMap from "../components/PourCoverageMap.jsx";
 import StateGraphTimeline from "../components/StateGraphTimeline.jsx";
 import {
   dripperLabel,
@@ -245,10 +246,12 @@ export default function BrewPage() {
 
   const rawMedia = brew.media.find((m) => m.kind === "raw_video");
   const overlayMedia = brew.media.find((m) => m.kind === "overlay_video");
+  const pourMapMedia = brew.media.find((m) => m.kind === "pour_map_png");
   const bedMedia = brew.media.find((m) => m.kind === "bed_photo");
   const activeVideoUrl = resolveMediaUrl(
     videoMode === "overlay" && overlayMedia ? overlayMedia.url : rawMedia?.url,
   );
+  const pourMapImageUrl = resolveMediaUrl(pourMapMedia?.url);
 
   const dripperName = dripperLabel(brew.setup?.hardware?.dripper);
   const beanLine =
@@ -261,11 +264,13 @@ export default function BrewPage() {
   const trackerShort =
     brew.tracker_name === "mock_tracker"
       ? "Cloud demo"
-      : brew.tracker_name?.includes("sam2")
-        ? "SAM 2.1"
-        : rawMedia
-          ? "Not analyzed"
-          : "Draft";
+      : brew.tracker_name?.startsWith("pour_map:")
+        ? `Pour Map · ${Math.round(brew.pour_map?.fps || 15)} fps`
+        : brew.tracker_name?.includes("sam2")
+          ? "SAM 2.1"
+          : rawMedia
+            ? "Not analyzed"
+            : "Draft";
   const dripperEquip = brew.detected_equipment.find((e) => e.category === "dripper");
 
   let pourCounter = 0;
@@ -378,19 +383,18 @@ export default function BrewPage() {
             }}
           >
             <div>
-              <strong>Cloud demo mode (no GPU / SAM 2.1 on Render free tier):</strong>{" "}
-              Real SAM 2.1 segmentation & auto object detection require a GPU or Apple Silicon Mac
-              backend (run locally with <code>uv sync --extra vision</code> and connect via{" "}
-              <strong>Me → Backend server URL</strong>).
+              <strong>Legacy cloud demo analysis:</strong>{" "}
+              This brew was analyzed before BrewTIPO&apos;s 45° Post-Video Pour Map engine was enabled.
+              Tap below to re-analyze and generate the interactive Pour Map &amp; single-page PDF.
             </div>
-            {(brew.needs_manual_prompts || (brew.graph?.nodes?.length || 0) === 0) && rawMedia && (
+            {rawMedia && (
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <button type="button" className="bt-btn sm" onClick={handleReanalyze}>
+                  Re-analyze with Pour Map
+                </button>
                 <Link to={`/brews/${id}/prompt`} className="bt-btn sm">
                   Add object prompts
                 </Link>
-                <span style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>
-                  Tap objects on a frame to draw overlay annotations &amp; state-graph nodes.
-                </span>
               </div>
             )}
           </div>
@@ -619,6 +623,17 @@ export default function BrewPage() {
           </div>
 
           <div>
+            {/* Post-Video Pour Coverage Map Card */}
+            {brew.pour_map && (
+              <PourCoverageMap
+                brewId={brew.id}
+                brewLabel={brew.label}
+                pourMap={brew.pour_map}
+                mapImageUrl={pourMapImageUrl}
+                onSeek={handleSeek}
+              />
+            )}
+
             {/* Brew Note Card */}
             <section className="bt-card" style={{ marginBottom: 16 }}>
           <div

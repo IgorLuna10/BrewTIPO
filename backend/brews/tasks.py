@@ -97,6 +97,10 @@ def _serialize_method_facts(facts: Any) -> dict[str, Any]:
 
 def _analysis_limits(tracker_name: str) -> tuple[int, int]:
     """Return ``(max_long_side, max_frames)`` tuned for low-memory cloud vs local GPU/MPS."""
+    if tracker_name == "pour_map":
+        pm_long_side = int(getattr(settings, "BREWTIPO_POUR_MAP_MAX_LONG_SIDE", 640) or 640)
+        pm_max_frames = int(getattr(settings, "BREWTIPO_POUR_MAP_MAX_FRAMES", 6000) or 6000)
+        return max(320, pm_long_side), max(300, pm_max_frames)
     env_long_side = int(getattr(settings, "BREWTIPO_ANALYSIS_MAX_LONG_SIDE", 0) or 0)
     env_max_frames = int(getattr(settings, "BREWTIPO_ANALYSIS_MAX_FRAMES", 0) or 0)
     is_mock = tracker_name == "mock"
@@ -137,11 +141,22 @@ def run_brew_analysis(job_id: str) -> str:
         ]
 
         tracker_name = config.tracker
-        if tracker_name != "mock" and resolve_sam2_checkpoint(tracker_name) is None:
+        if (
+            tracker_name not in ("mock", "pour_map")
+            and resolve_sam2_checkpoint(tracker_name) is None
+        ):
             # Always fall back cleanly when SAM 2.1 weights/runtime are not installed on this host.
             tracker_name = "mock"
 
         max_long_side, max_frames = _analysis_limits(tracker_name)
+        if config.analysis_fps is not None:
+            resolved_fps = float(config.analysis_fps)
+        elif tracker_name == "pour_map":
+            resolved_fps = float(getattr(settings, "BREWTIPO_POUR_MAP_FPS", 15.0))
+        else:
+            resolved_fps = 10.0
+
+        onnx_path = str(getattr(settings, "BREWTIPO_SEG_ONNX_PATH", "") or "").strip() or None
 
         setup = BrewSetup.model_validate(brew.setup or {})
         sensory = SensoryLog.model_validate(brew.sensory) if brew.sensory is not None else None
@@ -171,11 +186,12 @@ def run_brew_analysis(job_id: str) -> str:
             llm_rewrite=llm_enabled,
             llm_endpoint=getattr(settings, "BREWTIPO_BREW_NOTE_LLM_ENDPOINT", None),
             llm_model=getattr(settings, "BREWTIPO_BREW_NOTE_LLM_MODEL", None),
-            analysis_fps=config.analysis_fps,
+            analysis_fps=resolved_fps,
             max_long_side=max_long_side,
             max_frames=max_frames,
             tau=config.tau,
             n_samples=config.n_samples,
+            onnx_path=onnx_path,
             progress_cb=_on_progress,
         )
 
@@ -221,6 +237,20 @@ def run_brew_analysis(job_id: str) -> str:
                 "sha256": "",
             },
         )
+        if result.pour_map_png_path is not None and result.pour_map_png_path.exists():
+            pm_rel = f"brews/{brew.id}/{result.pour_map_png_path.name}"
+            storage_service.upload_file(result.pour_map_png_path, pm_rel, content_type="image/png")
+            MediaAsset.objects.update_or_create(
+                brew=brew,
+                kind="pour_map_png",
+                defaults={
+                    "relative_path": pm_rel,
+                    "content_type": "image/png",
+                    "size_bytes": result.pour_map_png_path.stat().st_size,
+                    "sha256": "",
+                },
+            )
+
         overlay_rel = f"brews/{brew.id}/{result.overlay_path.name}"
         storage_service.upload_file(result.overlay_path, overlay_rel, content_type="video/mp4")
         MediaAsset.objects.update_or_create(
@@ -257,6 +287,9 @@ def run_brew_analysis(job_id: str) -> str:
             brew.phases = [step.model_dump(mode="json") for step in result.process_steps]
         brew.detected_equipment = [item.model_dump(mode="json") for item in merged_equipment]
         brew.brew_note = result.brew_note.model_dump(mode="json")
+        brew.pour_map = (
+            result.pour_map.model_dump(mode="json") if result.pour_map is not None else None
+        )
         brew.method_facts = _serialize_method_facts(result.method_facts)
         brew.model_provenance = [m.model_dump(mode="json") for m in result.model_provenance]
         brew.needs_manual_prompts = result.needs_manual_prompts
@@ -269,6 +302,7 @@ def run_brew_analysis(job_id: str) -> str:
                 "phases",
                 "detected_equipment",
                 "brew_note",
+                "pour_map",
                 "method_facts",
                 "model_provenance",
                 "needs_manual_prompts",

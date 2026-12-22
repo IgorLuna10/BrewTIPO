@@ -35,6 +35,7 @@ class Brew(models.Model):
     setup: Any = models.JSONField()
     detected_equipment: Any = models.JSONField(default=list)
     brew_note: Any = models.JSONField(null=True, blank=True)
+    pour_map: Any = models.JSONField(null=True, blank=True)
     method_facts: Any = models.JSONField(null=True, blank=True)
     model_provenance: Any = models.JSONField(default=list)
     needs_manual_prompts = models.BooleanField(default=False)
@@ -62,6 +63,7 @@ class MediaAsset(models.Model):
         ("raw_video", "Raw Video"),
         ("bed_photo", "Spent Bed Photo"),
         ("overlay_video", "Overlay Video"),
+        ("pour_map_png", "Post-Video Pour Map PNG"),
         ("masks_rle", "COCO RLE Masks JSON"),
         ("telemetry_csv", "Scale OCR Telemetry CSV"),
     ]

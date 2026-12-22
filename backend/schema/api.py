@@ -15,6 +15,7 @@ from .brew_graph import (
     DetectedEquipmentItem,
     DripperType,
     MyGearProfile,
+    PourMapResult,
     ProcessStep,
     ULIDStr,
 )
@@ -92,8 +93,10 @@ class AnalyzeRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    tracker: Literal["sam2.1_hiera_small", "sam2.1_hiera_base_plus", "mock"] = "sam2.1_hiera_small"
-    analysis_fps: float = Field(default=10.0, gt=0.0, le=60.0)
+    tracker: Literal["pour_map", "sam2.1_hiera_small", "sam2.1_hiera_base_plus", "mock"] = (
+        "pour_map"
+    )
+    analysis_fps: float | None = Field(default=None, gt=0.0, le=60.0)
     tau: float = Field(default=0.8, ge=0.0, le=1.0)
     n_samples: int = Field(default=8, ge=1, le=32)
     my_gear: MyGearProfile | None = None
@@ -122,7 +125,14 @@ class MediaAssetOut(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["raw_video", "bed_photo", "overlay_video", "masks_rle", "telemetry_csv"]
+    kind: Literal[
+        "raw_video",
+        "bed_photo",
+        "overlay_video",
+        "pour_map_png",
+        "masks_rle",
+        "telemetry_csv",
+    ]
     url: str
     content_type: str
     size_bytes: int = Field(ge=0)
@@ -181,6 +191,7 @@ class BrewDetail(BaseModel):
         default_factory=list[DetectedEquipmentItem]
     )
     brew_note: BrewNote | None = None
+    pour_map: PourMapResult | None = None
     needs_manual_prompts: bool = False
     graph: BrewStateGraph
     process_steps: list[ProcessStep]

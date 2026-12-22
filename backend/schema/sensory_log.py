@@ -25,7 +25,7 @@ class SensoryResult(BaseModel):
 
 
 class SensoryRatings(BaseModel):
-    """Tasting ratings supporting both SCA CVA 1-9 liking (v2.0) and 1-5 quick mobile scale (v2.2)."""
+    """Tasting ratings for SCA CVA 1-9 liking (v2.0) and 1-5 quick mobile scale (v2.2)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -114,7 +114,9 @@ def build_sensory_log(
         extraction_yield = round((submission.tds_percent * submission.beverage_g) / dose_g, 2)
 
     schema_version: Literal["2.0", "2.2"] = (
-        "2.0" if submission.ratings.scale == "1-9 liking" and submission.beverage_g is not None else "2.2"
+        "2.0"
+        if submission.ratings.scale == "1-9 liking" and submission.beverage_g is not None
+        else "2.2"
     )
 
     return SensoryLog(

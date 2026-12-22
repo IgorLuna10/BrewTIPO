@@ -45,6 +45,7 @@ from schema.brew_graph import (
     MeasurementTag,
     ModelProvenance,
     MyGearProfile,
+    PourMapResult,
     ProcessStep,
     TelemetryRef,
     VideoInfo,
@@ -366,12 +367,16 @@ def _refresh_brew_note(brew: Brew) -> None:
         for s in brew.brew_note.get("suggestions", []):
             if isinstance(s, dict) and "text" in s:
                 existing_feedback[str(s["text"])] = s.get("helpful")
+    pour_map_obj = (
+        PourMapResult.model_validate(brew.pour_map) if brew.pour_map is not None else None
+    )
     note = build_brew_note(
         facts=facts,
         detected_equipment=equipment,
         sensory=sensory,
         setup=setup,
         bean_comparison=compute_bean_comparison(brew),
+        pour_map=pour_map_obj,
         existing_feedback=existing_feedback,
     )
     brew.brew_note = note.model_dump(mode="json")
@@ -878,6 +883,7 @@ def build_brew_detail(brew: Brew) -> BrewDetail:
         DetectedEquipmentItem.model_validate(item) for item in (brew.detected_equipment or [])
     ]
     brew_note = BrewNote.model_validate(brew.brew_note) if brew.brew_note is not None else None
+    pour_map = PourMapResult.model_validate(brew.pour_map) if brew.pour_map is not None else None
     graph = BrewStateGraph.model_validate(brew.graph or {})
     steps = [ProcessStep.model_validate(p) for p in (brew.phases or [])]
     sensory = SensoryLog.model_validate(brew.sensory) if brew.sensory is not None else None
@@ -901,6 +907,7 @@ def build_brew_detail(brew: Brew) -> BrewDetail:
         setup=setup,
         detected_equipment=detected_equipment,
         brew_note=brew_note,
+        pour_map=pour_map,
         needs_manual_prompts=bool(brew.needs_manual_prompts),
         graph=graph,
         process_steps=steps,

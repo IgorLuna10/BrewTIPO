@@ -106,6 +106,112 @@
       "title": "BeanComparison",
       "type": "object"
     },
+    "BedGeometry": {
+      "additionalProperties": false,
+      "description": "Two-layer dripper cone + 45°-parallax-corrected true coffee-bed geometry.",
+      "properties": {
+        "angle_deg": {
+          "default": 0.0,
+          "title": "Angle Deg",
+          "type": "number"
+        },
+        "bed_center": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Bed Center",
+          "type": "array"
+        },
+        "bed_radii": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Bed Radii",
+          "type": "array"
+        },
+        "cone_center": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Cone Center",
+          "type": "array"
+        },
+        "cone_radii": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Cone Radii",
+          "type": "array"
+        },
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "localizer": {
+          "minLength": 1,
+          "title": "Localizer",
+          "type": "string"
+        },
+        "parallax_shift_px": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Parallax Shift Px",
+          "type": "array"
+        }
+      },
+      "required": [
+        "cone_center",
+        "cone_radii",
+        "bed_center",
+        "bed_radii",
+        "confidence",
+        "localizer"
+      ],
+      "title": "BedGeometry",
+      "type": "object"
+    },
     "BrewNote": {
       "additionalProperties": false,
       "description": "Structured brew summary, pour timeline, and fact-grounded suggestions.",
@@ -484,6 +590,15 @@
       "title": "FilterShape",
       "type": "string"
     },
+    "GeometryProfile": {
+      "description": "Dripper geometry family governing concentric rim/collar mask ratios.",
+      "enum": [
+        "conical",
+        "flat_bottom"
+      ],
+      "title": "GeometryProfile",
+      "type": "string"
+    },
     "MeasurementTag": {
       "description": "Provenance tag for extracted brew-method metrics.",
       "enum": [
@@ -507,6 +622,7 @@
             "raw_video",
             "bed_photo",
             "overlay_video",
+            "pour_map_png",
             "masks_rle",
             "telemetry_csv"
           ],
@@ -634,6 +750,223 @@
       ],
       "title": "PhaseSource",
       "type": "string"
+    },
+    "PourMapEpisode": {
+      "additionalProperties": false,
+      "description": "Single validated water-pour episode mapped onto normalized true coffee-bed space.",
+      "properties": {
+        "center_pct": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Center Pct",
+          "type": "number"
+        },
+        "color_hex": {
+          "default": "#FFD23F",
+          "maxLength": 9,
+          "minLength": 4,
+          "title": "Color Hex",
+          "type": "string"
+        },
+        "duration_s": {
+          "minimum": 0.0,
+          "title": "Duration S",
+          "type": "number"
+        },
+        "end_s": {
+          "minimum": 0.0,
+          "title": "End S",
+          "type": "number"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "mean_radius": {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": 0.0,
+          "title": "Mean Radius",
+          "type": "number"
+        },
+        "mid_ring_pct": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Mid Ring Pct",
+          "type": "number"
+        },
+        "net_rotations": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Net Rotations",
+          "type": "number"
+        },
+        "pattern": {
+          "$ref": "#/$defs/PourMapPattern",
+          "default": "mixed"
+        },
+        "points": {
+          "items": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Points",
+          "type": "array"
+        },
+        "radial_std": {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": 0.0,
+          "title": "Radial Std",
+          "type": "number"
+        },
+        "radial_trend": {
+          "default": 0.0,
+          "title": "Radial Trend",
+          "type": "number"
+        },
+        "sample_count": {
+          "minimum": 0,
+          "title": "Sample Count",
+          "type": "integer"
+        },
+        "start_s": {
+          "minimum": 0.0,
+          "title": "Start S",
+          "type": "number"
+        },
+        "wall_pct": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Wall Pct",
+          "type": "number"
+        }
+      },
+      "required": [
+        "label",
+        "start_s",
+        "end_s",
+        "duration_s",
+        "sample_count",
+        "center_pct",
+        "mid_ring_pct",
+        "wall_pct"
+      ],
+      "title": "PourMapEpisode",
+      "type": "object"
+    },
+    "PourMapPattern": {
+      "description": "Deterministic spatial pattern classified from true coffee-bed water impact points.",
+      "enum": [
+        "center",
+        "circular",
+        "spiral_out",
+        "spiral_in",
+        "wall_bypass",
+        "mixed"
+      ],
+      "title": "PourMapPattern",
+      "type": "string"
+    },
+    "PourMapResult": {
+      "additionalProperties": false,
+      "description": "Post-video spatial pour coverage map, bypass metrics, and per-pour kinematics.",
+      "properties": {
+        "bed_coverage_pct": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Bed Coverage Pct",
+          "type": "number"
+        },
+        "bed_geometry": {
+          "$ref": "#/$defs/BedGeometry"
+        },
+        "center_pct": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Center Pct",
+          "type": "number"
+        },
+        "episodes": {
+          "items": {
+            "$ref": "#/$defs/PourMapEpisode"
+          },
+          "title": "Episodes",
+          "type": "array"
+        },
+        "evenness_score": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Evenness Score",
+          "type": "number"
+        },
+        "fps": {
+          "exclusiveMinimum": 0.0,
+          "maximum": 240.0,
+          "title": "Fps",
+          "type": "number"
+        },
+        "geometry_profile": {
+          "$ref": "#/$defs/GeometryProfile",
+          "default": "conical"
+        },
+        "mid_ring_pct": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Mid Ring Pct",
+          "type": "number"
+        },
+        "overall_pattern": {
+          "$ref": "#/$defs/PourMapPattern",
+          "default": "mixed"
+        },
+        "quadrant_pct": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Quadrant Pct",
+          "type": "object"
+        },
+        "total_samples": {
+          "minimum": 0,
+          "title": "Total Samples",
+          "type": "integer"
+        },
+        "wall_pct": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Wall Pct",
+          "type": "number"
+        }
+      },
+      "required": [
+        "fps",
+        "bed_geometry",
+        "bed_coverage_pct",
+        "center_pct",
+        "mid_ring_pct",
+        "wall_pct",
+        "total_samples"
+      ],
+      "title": "PourMapResult",
+      "type": "object"
     },
     "PourPattern": {
       "description": "Detected gooseneck stream trajectory relative to the dripper rim.",
@@ -941,7 +1274,7 @@
     },
     "SensoryRatings": {
       "additionalProperties": false,
-      "description": "Tasting ratings supporting both SCA CVA 1-9 liking (v2.0) and 1-5 quick mobile scale (v2.2).",
+      "description": "Tasting ratings for SCA CVA 1-9 liking (v2.0) and 1-5 quick mobile scale (v2.2).",
       "properties": {
         "acidity": {
           "maximum": 9,
@@ -1594,6 +1927,17 @@
       "default": false,
       "title": "Needs Manual Prompts",
       "type": "boolean"
+    },
+    "pour_map": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PourMapResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "process_steps": {
       "items": {

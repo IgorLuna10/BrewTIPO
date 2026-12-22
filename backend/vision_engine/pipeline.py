@@ -18,9 +18,14 @@ from schema.brew_graph import (
     BrewSetup,
     BrewStateGraph,
     DetectedEquipmentItem,
+    DripperType,
+    MeasurementTag,
     ModelProvenance,
     MyGearProfile,
     PhaseSource,
+    PourMapPattern,
+    PourMapResult,
+    PourPattern,
     ProcessStep,
     StateNode,
     TelemetryRef,
@@ -51,7 +56,12 @@ from .equipment import (
     detect_equipment,
 )
 from .gate import evaluate_topology_gate
-from .method import BrewMethodFacts, extract_brew_method
+from .method import BrewMethodFacts, PourEventFact, extract_brew_method
+from .pour_map import (
+    analyze_pour_map,
+    render_pour_map_png,
+    stream_render_pour_overlay_video,
+)
 from .render import encode_masks_rle, render_overlay_video
 from .scale_ocr import (
     ScaleDigitReader,
@@ -63,7 +73,7 @@ from .tracker import MockTracker, Sam21Tracker, TrackerBackend
 
 ProgressCallback = Callable[[float, str], None]
 
-PIPELINE_VERSION = "0.1.0"
+PIPELINE_VERSION = "0.2.0"
 
 
 @dataclass
@@ -84,6 +94,8 @@ class PipelineResult:
     needs_manual_prompts: bool
     telemetry_ref: TelemetryRef
     telemetry_path: Path | None = None
+    pour_map: PourMapResult | None = None
+    pour_map_png_path: Path | None = None
 
 
 def build_tracker(tracker_name: str) -> TrackerBackend:
@@ -160,6 +172,253 @@ def seed_process_steps_from_graph(
     return steps
 
 
+def _map_pour_pattern(pat: PourMapPattern) -> PourPattern:
+    mapping = {
+        PourMapPattern.CENTER: PourPattern.CENTER,
+        PourMapPattern.CIRCULAR: PourPattern.CONCENTRIC,
+        PourMapPattern.SPIRAL_OUT: PourPattern.SPIRAL,
+        PourMapPattern.SPIRAL_IN: PourPattern.SPIRAL,
+        PourMapPattern.WALL_BYPASS: PourPattern.WALL_BYPASS,
+        PourMapPattern.MIXED: PourPattern.PULSE,
+    }
+    return mapping.get(pat, PourPattern.UNKNOWN)
+
+
+def run_pour_map_pipeline(
+    *,
+    video_path: Path,
+    video_filename: str,
+    prompts: Sequence[ObjectPromptItem],
+    output_dir: Path,
+    setup: BrewSetup | None = None,
+    sensory: SensoryLog | None = None,
+    bean_comparison: BeanComparison | None = None,
+    llm_rewrite: bool = False,
+    llm_endpoint: str | None = None,
+    llm_model: str | None = None,
+    target_fps: float = 15.0,
+    max_long_side: int = 640,
+    max_frames: int = 6000,
+    onnx_path: str | Path | None = None,
+    prefer_sam_frame0: bool = False,
+    progress_cb: ProgressCallback | None = None,
+) -> PipelineResult:
+    """Execute the streaming, commercial-safe Post-Video Pour Map pipeline."""
+
+    def _report(progress: float, stage: str) -> None:
+        if progress_cb is not None:
+            progress_cb(max(0.0, min(1.0, progress)), stage)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    run_out = analyze_pour_map(
+        video_path,
+        prompts=prompts,
+        setup=setup,
+        target_fps=target_fps,
+        max_long_side=max_long_side,
+        max_frames=max_frames,
+        onnx_path=onnx_path,
+        prefer_sam_frame0=prefer_sam_frame0,
+        progress_cb=lambda p, st: _report(0.05 + 0.72 * p, st),
+    )
+    pour_map = run_out.result
+    duration_s = max(0.1, round(run_out.duration_s, 3))
+
+    _report(0.80, "rendering_pour_map")
+    pour_map_png_path = render_pour_map_png(pour_map, output_dir / "pour_map.png")
+
+    _report(0.84, "rendering_overlay")
+    overlay_path = stream_render_pour_overlay_video(
+        video_path,
+        run_out,
+        output_dir / "overlay.mp4",
+        progress_cb=lambda frac, _: _report(0.84 + 0.11 * frac, "rendering_overlay"),
+    )
+
+    # Seed accurate ProcessStep timeline directly from validated PourMapEpisode intervals.
+    process_steps: list[ProcessStep] = []
+    pour_events: list[PourEventFact] = []
+    nodes: list[StateNode] = [StateNode(id=0, frame=0, name="coffee_bed")]
+    transformations: list[TransformationEvent] = []
+
+    if pour_map.episodes:
+        first_start = max(0.0, min(pour_map.episodes[0].start_s, duration_s))
+        if first_start > 0.5:
+            process_steps.append(
+                ProcessStep(
+                    phase=BrewPhase.SETUP,
+                    start_s=0.0,
+                    end_s=round(first_start, 3),
+                    source=PhaseSource.AUTO,
+                )
+            )
+        for idx, ep in enumerate(pour_map.episodes):
+            ep_start = max(0.0, min(ep.start_s, duration_s))
+            ep_end = max(ep_start, min(ep.end_s, duration_s))
+            phase = BrewPhase.BLOOM if idx == 0 else BrewPhase.POUR_PULSE
+            process_steps.append(
+                ProcessStep(
+                    phase=phase,
+                    start_s=round(ep_start, 3),
+                    end_s=round(ep_end, 3),
+                    source=PhaseSource.AUTO,
+                    pour_pattern=_map_pour_pattern(ep.pattern),
+                )
+            )
+            pour_events.append(
+                PourEventFact(
+                    index=idx + 1,
+                    start_s=round(ep_start, 3),
+                    end_s=round(ep_end, 3),
+                    duration_s=round(max(0.0, ep_end - ep_start), 3),
+                    tag=MeasurementTag.MEASURED,
+                )
+            )
+            prev_bed_id = 0 if idx == 0 else (idx - 1) * 2 + 2
+            prev_bed_frame = nodes[-1].frame
+            event_frame = max(prev_bed_frame + 1, int(round(ep_start * pour_map.fps)))
+            water_id = idx * 2 + 1
+            slurry_id = idx * 2 + 2
+            nodes.append(
+                StateNode(
+                    id=water_id,
+                    frame=max(0, event_frame - 1),
+                    name=f"water_{ep.label.lower()}",
+                )
+            )
+            nodes.append(
+                StateNode(
+                    id=slurry_id,
+                    frame=event_frame,
+                    name=f"coffee_bed_{ep.label.lower()}",
+                    attributes={"pattern": ep.pattern.value},
+                )
+            )
+            transformations.append(
+                TransformationEvent(
+                    frame=event_frame,
+                    t_s=round(ep_start, 3),
+                    type=TransformationType.ASSEMBLY,
+                    pre_ids=[prev_bed_id, water_id],
+                    post_ids=[slurry_id],
+                    action=f"pour_{ep.pattern.value}",
+                    score=round(pour_map.bed_geometry.confidence, 4),
+                    judge_verified=False,
+                )
+            )
+        last_end = pour_map.episodes[-1].end_s
+        if last_end + 0.5 < duration_s:
+            process_steps.append(
+                ProcessStep(
+                    phase=BrewPhase.DRAWDOWN,
+                    start_s=round(min(last_end, duration_s), 3),
+                    end_s=duration_s,
+                    source=PhaseSource.AUTO,
+                )
+            )
+    else:
+        process_steps.append(
+            ProcessStep(
+                phase=BrewPhase.SETUP,
+                start_s=0.0,
+                end_s=duration_s,
+                source=PhaseSource.AUTO,
+            )
+        )
+
+    state_graph = BrewStateGraph(nodes=nodes, transformations=transformations, relations=[])
+    validate_brew_state_graph(state_graph)
+
+    bloom_start = pour_events[0].start_s if pour_events else None
+    bloom_end = (
+        pour_events[1].start_s
+        if len(pour_events) >= 2
+        else (pour_events[0].end_s if pour_events else None)
+    )
+    bloom_dur = (
+        round(max(0.0, bloom_end - bloom_start), 2)
+        if bloom_start is not None and bloom_end is not None
+        else None
+    )
+    is_switch = bool(
+        setup and setup.hardware and setup.hardware.dripper == DripperType.HARIO_SWITCH
+    )
+    method_facts = BrewMethodFacts(
+        pour_events=pour_events,
+        pour_events_tag=MeasurementTag.MEASURED if pour_events else MeasurementTag.UNKNOWN,
+        bloom_start_s=bloom_start,
+        bloom_end_s=bloom_end,
+        bloom_duration_s=bloom_dur,
+        bloom_tag=MeasurementTag.MEASURED if bloom_dur is not None else MeasurementTag.UNKNOWN,
+        pour_count=len(pour_events) if pour_events else None,
+        pour_count_tag=MeasurementTag.MEASURED if pour_events else MeasurementTag.UNKNOWN,
+        pour_style=(
+            "continuous"
+            if len(pour_events) == 1
+            else ("pulse" if len(pour_events) >= 2 else "unknown")
+        ),
+        pour_style_tag=MeasurementTag.MEASURED if pour_events else MeasurementTag.UNKNOWN,
+        drawdown_end_s=duration_s if pour_events else None,
+        drawdown_end_tag=MeasurementTag.ESTIMATED if pour_events else MeasurementTag.UNKNOWN,
+        total_brew_time_s=duration_s if pour_events else None,
+        total_brew_time_tag=MeasurementTag.ESTIMATED if pour_events else MeasurementTag.UNKNOWN,
+        is_switch=is_switch,
+    )
+
+    brew_note = build_brew_note(
+        facts=method_facts,
+        detected_equipment=[],
+        sensory=sensory,
+        setup=setup,
+        bean_comparison=bean_comparison,
+        pour_map=pour_map,
+        llm_rewrite=llm_rewrite,
+        llm_endpoint=llm_endpoint,
+        llm_model=llm_model,
+    )
+
+    tracker_id = f"pour_map:{run_out.localizer_name}"
+    video_info = VideoInfo(
+        file=video_filename,
+        fps=round(run_out.source_fps, 3),
+        width=run_out.width,
+        height=run_out.height,
+        analysis_fps=pour_map.fps,
+        has_audio=run_out.has_audio,
+    )
+    analysis_meta = AnalysisMeta(
+        pipeline_version=PIPELINE_VERSION,
+        tracker=tracker_id,
+        mode=AnalysisMode.JUDGE_FREE,
+        tau=0.8,
+        n_samples=1,
+        k_points=1,
+    )
+    model_prov = [
+        ModelProvenance(name=tracker_id, licence=run_out.localizer_licence),
+    ]
+
+    _report(0.96, "saving_results")
+    return PipelineResult(
+        video_info=video_info,
+        state_graph=state_graph,
+        process_steps=process_steps,
+        detected_equipment=[],
+        method_facts=method_facts,
+        brew_note=brew_note,
+        analysis_meta=analysis_meta,
+        model_provenance=model_prov,
+        masks_rle={},
+        overlay_path=overlay_path,
+        prompts_used=list(prompts),
+        needs_manual_prompts=False,
+        telemetry_ref=TelemetryRef(),
+        telemetry_path=None,
+        pour_map=pour_map,
+        pour_map_png_path=pour_map_png_path,
+    )
+
+
 def run_offline_pipeline(
     *,
     video_path: Path,
@@ -167,7 +426,7 @@ def run_offline_pipeline(
     prompts: Sequence[ObjectPromptItem],
     output_dir: Path,
     tracker: TrackerBackend | None = None,
-    tracker_name: str = "sam2.1_hiera_small",
+    tracker_name: str = "pour_map",
     box_detector: ObjectBoxDetector | None = None,
     equipment_classifier: EquipmentClassifier | None = None,
     scale_reader: ScaleDigitReader | None = None,
@@ -178,14 +437,35 @@ def run_offline_pipeline(
     llm_rewrite: bool = False,
     llm_endpoint: str | None = None,
     llm_model: str | None = None,
-    analysis_fps: float = 10.0,
+    analysis_fps: float = 15.0,
     max_long_side: int = 960,
     max_frames: int = 3600,
     tau: float = 0.8,
     n_samples: int = 8,
+    onnx_path: str | Path | None = None,
+    prefer_sam_frame0: bool = False,
     progress_cb: ProgressCallback | None = None,
 ) -> PipelineResult:
     """Execute the offline brew analysis pipeline and render ``overlay.mp4``."""
+    if tracker is None and tracker_name == "pour_map":
+        return run_pour_map_pipeline(
+            video_path=video_path,
+            video_filename=video_filename,
+            prompts=prompts,
+            output_dir=output_dir,
+            setup=setup,
+            sensory=sensory,
+            bean_comparison=bean_comparison,
+            llm_rewrite=llm_rewrite,
+            llm_endpoint=llm_endpoint,
+            llm_model=llm_model,
+            target_fps=analysis_fps,
+            max_long_side=min(max_long_side, 640),
+            max_frames=max(max_frames, 3600),
+            onnx_path=onnx_path,
+            prefer_sam_frame0=prefer_sam_frame0,
+            progress_cb=progress_cb,
+        )
 
     def _report(progress: float, stage: str) -> None:
         if progress_cb is not None:

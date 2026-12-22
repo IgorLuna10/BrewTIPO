@@ -124,6 +124,56 @@ export function frameImageUrl(brewId, timeS) {
   return resolveMediaUrl(`/api/brews/${brewId}/frames/${timeS}`);
 }
 
+export function pourMapPdfUrl(brewId, { inline = false } = {}) {
+  const path = `/api/brews/${brewId}/pour-map.pdf${inline ? "?inline=1" : ""}`;
+  return resolveMediaUrl(path);
+}
+
+export async function downloadPourMapPdf(brewId, brewLabel = "brew") {
+  const headers = new Headers();
+  const bearer = getBearerToken();
+  if (bearer) {
+    headers.set("Authorization", `Bearer ${bearer}`);
+  }
+  const base = getApiBaseUrl();
+  const url = pourMapPdfUrl(brewId, { inline: false });
+  const resp = await fetch(url, {
+    method: "GET",
+    credentials: base ? "include" : "same-origin",
+    headers,
+  });
+  if (!resp.ok) {
+    let detail = `Could not generate Pour Map PDF (HTTP ${resp.status}).`;
+    try {
+      const errBody = await resp.json();
+      if (errBody?.detail) {
+        detail = typeof errBody.detail === "string" ? errBody.detail : detail;
+      }
+    } catch {
+      // Ignore non-JSON error body
+    }
+    throw new Error(detail);
+  }
+  const blob = await resp.blob();
+  const slug =
+    String(brewLabel || "brew")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 48) || "brew";
+  const filename = `brewtipo_pour_map_${slug}.pdf`;
+  const blobUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = blobUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
+  return filename;
+}
+
 const SessionSchema = z.object({
   authenticated: z.boolean(),
   username: z.string().nullable(),

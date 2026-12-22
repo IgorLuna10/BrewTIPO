@@ -27,10 +27,14 @@ services:
         value: "true"
       - key: BREWTIPO_BACKGROUND_THREADS
         value: "true"
-      - key: BREWTIPO_ANALYSIS_MAX_LONG_SIDE
-        value: "360"
-      - key: BREWTIPO_ANALYSIS_MAX_FRAMES
-        value: "90"
+      - key: BREWTIPO_POUR_MAP_FPS
+        value: "15"
+      - key: BREWTIPO_POUR_MAP_MAX_LONG_SIDE
+        value: "640"
+      - key: BREWTIPO_POUR_MAP_MAX_FRAMES
+        value: "6000"
+      - key: BREWTIPO_ANALYSIS_STALE_TIMEOUT_S
+        value: "300"
       - key: BREWTIPO_SECRET_KEY
         generateValue: true
       - key: BREWTIPO_FRONTEND_URL

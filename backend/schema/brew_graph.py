@@ -113,6 +113,24 @@ class PourPattern(StrEnum):
     UNKNOWN = "unknown"
 
 
+class PourMapPattern(StrEnum):
+    """Deterministic spatial pattern classified from true coffee-bed water impact points."""
+
+    CENTER = "center"
+    CIRCULAR = "circular"
+    SPIRAL_OUT = "spiral_out"
+    SPIRAL_IN = "spiral_in"
+    WALL_BYPASS = "wall_bypass"
+    MIXED = "mixed"
+
+
+class GeometryProfile(StrEnum):
+    """Dripper geometry family governing concentric rim/collar mask ratios."""
+
+    CONICAL = "conical"
+    FLAT_BOTTOM = "flat_bottom"
+
+
 class AnalysisMode(StrEnum):
     """TIPO state validation mode."""
 
@@ -552,6 +570,64 @@ class Provenance(BaseModel):
         return self
 
 
+class BedGeometry(BaseModel):
+    """Two-layer dripper cone + 45°-parallax-corrected true coffee-bed geometry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cone_center: tuple[float, float]
+    cone_radii: tuple[float, float]
+    bed_center: tuple[float, float]
+    bed_radii: tuple[float, float]
+    parallax_shift_px: tuple[float, float] = (0.0, 0.0)
+    angle_deg: float = 0.0
+    confidence: float = Field(ge=0.0, le=1.0)
+    localizer: str = Field(min_length=1)
+
+
+class PourMapEpisode(BaseModel):
+    """Single validated water-pour episode mapped onto normalized true coffee-bed space."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1)
+    start_s: float = Field(ge=0.0)
+    end_s: float = Field(ge=0.0)
+    duration_s: float = Field(ge=0.0)
+    sample_count: int = Field(ge=0)
+    center_pct: float = Field(ge=0.0, le=100.0)
+    mid_ring_pct: float = Field(ge=0.0, le=100.0)
+    wall_pct: float = Field(ge=0.0, le=100.0)
+    pattern: PourMapPattern = PourMapPattern.MIXED
+    net_rotations: float = Field(default=0.0, ge=0.0)
+    mean_radius: float = Field(default=0.0, ge=0.0, le=1.5)
+    radial_std: float = Field(default=0.0, ge=0.0, le=1.5)
+    radial_trend: float = 0.0
+    color_hex: str = Field(default="#FFD23F", min_length=4, max_length=9)
+    points: list[tuple[float, float, float, float]] = Field(
+        default_factory=list[tuple[float, float, float, float]]
+    )
+
+
+class PourMapResult(BaseModel):
+    """Post-video spatial pour coverage map, bypass metrics, and per-pour kinematics."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fps: float = Field(gt=0.0, le=240.0)
+    geometry_profile: GeometryProfile = GeometryProfile.CONICAL
+    bed_geometry: BedGeometry
+    bed_coverage_pct: float = Field(ge=0.0, le=100.0)
+    center_pct: float = Field(ge=0.0, le=100.0)
+    mid_ring_pct: float = Field(ge=0.0, le=100.0)
+    wall_pct: float = Field(ge=0.0, le=100.0)
+    overall_pattern: PourMapPattern = PourMapPattern.MIXED
+    total_samples: int = Field(ge=0)
+    quadrant_pct: dict[str, float] = Field(default_factory=dict[str, float])
+    evenness_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    episodes: list[PourMapEpisode] = Field(default_factory=list[PourMapEpisode])
+
+
 class BrewGraph(BaseModel):
     """Top-level ``brew_graph.json`` v2.2 schema (backward-compatible with v2.0/v2.1)."""
 
@@ -567,6 +643,7 @@ class BrewGraph(BaseModel):
         default_factory=list[DetectedEquipmentItem]
     )
     brew_note: BrewNote | None = None
+    pour_map: PourMapResult | None = None
     state_graph: BrewStateGraph = Field(default_factory=BrewStateGraph)
     process_steps: list[ProcessStep] = Field(default_factory=list[ProcessStep])
     telemetry: TelemetryRef = Field(default_factory=TelemetryRef)

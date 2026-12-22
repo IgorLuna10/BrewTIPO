@@ -136,4 +136,3 @@ def test_v22_quick_mobile_tasting_scale_and_optional_yield() -> None:
     assert log.result.beverage_g is None
     assert log.result.brew_ratio == 16.67
     assert log.result.extraction_yield_percent is None
-
