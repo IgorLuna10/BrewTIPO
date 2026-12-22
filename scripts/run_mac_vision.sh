@@ -21,6 +21,7 @@ fi
 
 # Apple Silicon MPS + SAM 2.1 defaults tuned for 16 GB M2 (~1-1.5 min/video)
 export PYTORCH_ENABLE_MPS_FALLBACK=1
+export HF_HUB_DISABLE_XET=1
 export BREWTIPO_BACKGROUND_THREADS="${BREWTIPO_BACKGROUND_THREADS:-true}"
 export BREWTIPO_Q_SYNC="${BREWTIPO_Q_SYNC:-true}"
 export BREWTIPO_TRUST_PROXY_HEADERS=true

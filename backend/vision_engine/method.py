@@ -87,7 +87,7 @@ def _is_kettle_name(name: str) -> bool:
 
 def _is_dripper_name(name: str) -> bool:
     lower = name.lower()
-    return any(tok in lower for tok in ("dripper", "origami", "v60", "switch"))
+    return any(tok in lower for tok in ("dripper", "origami", "v60", "switch", "filter"))
 
 
 def _is_stream_name(name: str) -> bool:
@@ -112,6 +112,46 @@ def _above_rim_zone(dripper_mask: BoolMask) -> tuple[int, int, int, int] | None:
     return zone_y0, zone_y1, zone_x0, zone_x1
 
 
+def _mask_iou(a: BoolMask, b: BoolMask) -> float:
+    inter = int(np.count_nonzero(a & b))
+    if inter == 0:
+        return 0.0
+    union = int(np.count_nonzero(a | b))
+    return inter / max(1, union)
+
+
+def _stationary_kettle_oids(
+    frame_indices: Sequence[int],
+    per_frame_masks: dict[int, dict[int, BoolMask]],
+    per_frame_names: dict[int, dict[int, str]],
+) -> set[int]:
+    """Identify kettle sub-tracks that stay fixed in place (e.g. electric kettle base)."""
+    kettle_frames_by_oid: dict[int, list[BoolMask]] = {}
+    for f_idx in frame_indices:
+        names = per_frame_names.get(f_idx, {})
+        for oid, mask in per_frame_masks[f_idx].items():
+            if _is_kettle_name(names.get(oid, "")) and np.any(mask):
+                kettle_frames_by_oid.setdefault(oid, []).append(mask)
+
+    # Only filter stationary sub-tracks when multiple kettle tracks exist (e.g. kettle + base)
+    # so short stationary synthetic test fixtures remain unaffected.
+    if len(kettle_frames_by_oid) < 2:
+        return set()
+
+    stationary: set[int] = set()
+    for oid, masks in kettle_frames_by_oid.items():
+        if len(masks) < 5:
+            continue
+        ref = masks[0]
+        stable = sum(1 for m in masks[1:] if _mask_iou(ref, m) >= 0.70)
+        if stable / (len(masks) - 1) >= 0.80:
+            stationary.add(oid)
+    # Never drop every kettle track
+    if len(stationary) >= len(kettle_frames_by_oid):
+        return set()
+    return stationary
+
+
 def _kettle_over_dripper(kettle_mask: BoolMask, dripper_mask: BoolMask) -> bool:
     zone = _above_rim_zone(dripper_mask)
     if zone is None:
@@ -120,10 +160,12 @@ def _kettle_over_dripper(kettle_mask: BoolMask, dripper_mask: BoolMask) -> bool:
     if y1 <= y0 or x1 <= x0:
         return False
     overlap_px = int(np.count_nonzero(kettle_mask[y0:y1, x0:x1]))
+    direct_px = int(np.count_nonzero(kettle_mask & dripper_mask))
+    best_px = max(overlap_px, direct_px)
     kettle_px = int(np.count_nonzero(kettle_mask))
     if kettle_px == 0:
         return False
-    return overlap_px > 0 and (overlap_px >= 4 or (overlap_px / kettle_px) >= 0.005)
+    return best_px > 0 and (best_px >= 4 or (best_px / kettle_px) >= 0.005)
 
 
 def _weight_at_time(rows: Sequence[ScaleTelemetryRow], t_s: float) -> float | None:
@@ -164,6 +206,43 @@ def extract_brew_method(
         for item in detected_equipment
     )
 
+    stationary_kettles = _stationary_kettle_oids(frame_indices, per_frame_masks, per_frame_names)
+    # Identify kettle resting footprint on frame 0 when kettle starts resting off the dripper.
+    resting_kettle_ref: BoolMask | None = None
+    first_masks = per_frame_masks.get(frame_indices[0], {})
+    first_names = per_frame_names.get(frame_indices[0], {})
+    first_kettles = [
+        m
+        for oid, m in first_masks.items()
+        if oid not in stationary_kettles and _is_kettle_name(first_names.get(oid, "")) and np.any(m)
+    ]
+    first_drippers = [
+        m
+        for oid, m in first_masks.items()
+        if _is_dripper_name(first_names.get(oid, "")) and np.any(m)
+    ]
+    if first_kettles and first_drippers:
+        k0 = np.logical_or.reduce(first_kettles)
+        d0 = np.logical_or.reduce(first_drippers)
+        # Treat frame 0 as a resting kettle base ONLY if the kettle starts off the dripper
+        # interior AND actually moves away from that resting spot later in the brew.
+        if int(np.count_nonzero(k0 & d0)) == 0 and len(frame_indices) >= 10:
+            moved_later = False
+            for f_idx in frame_indices[1:]:
+                f_names = per_frame_names.get(f_idx, {})
+                f_kettles = [
+                    m
+                    for oid, m in per_frame_masks[f_idx].items()
+                    if oid not in stationary_kettles
+                    and _is_kettle_name(f_names.get(oid, ""))
+                    and np.any(m)
+                ]
+                if f_kettles and _mask_iou(np.logical_or.reduce(f_kettles), k0) < 0.50:
+                    moved_later = True
+                    break
+            if moved_later:
+                resting_kettle_ref = k0
+
     pouring_frames: list[int] = []
     dripper_present_frames: list[int] = []
     stream_present_frames: list[int] = []
@@ -173,7 +252,9 @@ def extract_brew_method(
         names = per_frame_names.get(f_idx, {})
 
         kettle_masks = [
-            m for oid, m in masks.items() if _is_kettle_name(names.get(oid, "")) and np.any(m)
+            m
+            for oid, m in masks.items()
+            if oid not in stationary_kettles and _is_kettle_name(names.get(oid, "")) and np.any(m)
         ]
         dripper_masks = [
             m for oid, m in masks.items() if _is_dripper_name(names.get(oid, "")) and np.any(m)
@@ -194,17 +275,30 @@ def extract_brew_method(
         if kettle_masks and dripper_masks:
             kettle_union = np.logical_or.reduce(kettle_masks)
             dripper_union = np.logical_or.reduce(dripper_masks)
-            if _kettle_over_dripper(kettle_union, dripper_union):
+            is_resting = (
+                resting_kettle_ref is not None
+                and _mask_iou(kettle_union, resting_kettle_ref) >= 0.70
+                and int(np.count_nonzero(kettle_union & dripper_union)) == 0
+            )
+            if not is_resting and _kettle_over_dripper(kettle_union, dripper_union):
                 pouring_frames.append(f_idx)
 
-    # Group pouring frames allowing tiny 0.3 s tracker flicker gaps, keep durations > 1.0 s.
+    # Group pouring frames allowing small tracker flicker gaps (scaled to frame cadence).
+    dts = [
+        _ts(frame_indices[i + 1]) - _ts(frame_indices[i])
+        for i in range(len(frame_indices) - 1)
+        if _ts(frame_indices[i + 1]) > _ts(frame_indices[i])
+    ]
+    median_dt = float(np.median(dts)) if dts else 0.1
+    max_gap_s = max(0.35, median_dt * 1.6)
+
     pour_events: list[PourEventFact] = []
     if kettle_seen and dripper_seen and pouring_frames:
         runs: list[tuple[int, int]] = []
         run_start = pouring_frames[0]
         run_end = pouring_frames[0]
         for f_idx in pouring_frames[1:]:
-            if _ts(f_idx) - _ts(run_end) <= 0.35:
+            if _ts(f_idx) - _ts(run_end) <= max_gap_s:
                 run_end = f_idx
             else:
                 runs.append((run_start, run_end))

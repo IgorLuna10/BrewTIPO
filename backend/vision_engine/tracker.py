@@ -239,6 +239,7 @@ class Sam21Tracker:
         self._predictor: Any = None
         self._image_predictor: Any = None
         self._state: Any = None
+        self._cached_image_frame_idx: int | None = None
 
     def _load_models(self) -> None:
         try:
@@ -288,6 +289,7 @@ class Sam21Tracker:
         self._prompts = list(prompts)
         self._names: dict[int, str] = {}
         self._state = None
+        self._cached_image_frame_idx = None
         if not self._frames or not self._prompts:
             return
 
@@ -390,7 +392,9 @@ class Sam21Tracker:
         import torch  # pyright: ignore[reportMissingImports]
 
         with torch.inference_mode():
-            self._image_predictor.set_image(self._frames[frame_idx])
+            if self._cached_image_frame_idx != frame_idx:
+                self._image_predictor.set_image(self._frames[frame_idx])
+                self._cached_image_frame_idx = frame_idx
             union = np.zeros_like(component_mask, dtype=bool)
             for px, py in points:
                 masks, scores, _ = self._image_predictor.predict(
@@ -417,5 +421,6 @@ class Sam21Tracker:
             )
 
     def remove_object(self, obj_id: int) -> None:
+        self._names.pop(obj_id, None)
         self._dirty = True
         self._predictor.remove_object(self._state, obj_id)

@@ -15,18 +15,19 @@ from .decoder import RGBFrame
 
 AUTO_PROMPT_LABELS: tuple[str, ...] = (
     "kettle",
-    "dripper",
+    "coffee dripper",
     "paper filter",
-    "server",
+    "coffee carafe",
     "scale",
-    "grinder cup",
 )
 
 _NORMALIZED_TRACK_LABELS: dict[str, str] = {
     "kettle": "kettle",
     "dripper": "dripper",
+    "coffee dripper": "dripper",
     "paper filter": "paper_filter",
     "server": "server",
+    "coffee carafe": "server",
     "scale": "scale",
     "grinder cup": "grinder_cup",
 }
@@ -130,19 +131,32 @@ class OWLv2Detector:
             outputs = self._model(**inputs)
 
         target_sizes = torch.tensor([[h, w]], device=self._device)
-        results = self._processor.post_process_object_detection(
-            outputs=outputs,
-            threshold=score_threshold,
-            target_sizes=target_sizes,
-        )[0]
+        if hasattr(self._processor, "post_process_grounded_object_detection"):
+            results = self._processor.post_process_grounded_object_detection(
+                outputs=outputs,
+                threshold=score_threshold,
+                target_sizes=target_sizes,
+                text_labels=[list(labels)],
+            )[0]
+        else:
+            results = self._processor.post_process_object_detection(
+                outputs=outputs,
+                threshold=score_threshold,
+                target_sizes=target_sizes,
+            )[0]
 
         detected: list[DetectedBox] = []
-        for score, label_idx, box in zip(
-            results["scores"], results["labels"], results["boxes"], strict=True
+        raw_labels = results.get("text_labels") or results["labels"]
+        for score, raw_label, box in zip(
+            results["scores"], raw_labels, results["boxes"], strict=True
         ):
-            idx = int(label_idx)
-            if idx < 0 or idx >= len(labels):
-                continue
+            if isinstance(raw_label, str):
+                label_name = raw_label
+            else:
+                idx = int(raw_label)
+                if idx < 0 or idx >= len(labels):
+                    continue
+                label_name = labels[idx]
             x1, y1, x2, y2 = [float(v) for v in box.tolist()]
             norm_box = (
                 max(0.0, min(1.0, x1 / max(1, w))),
@@ -152,7 +166,7 @@ class OWLv2Detector:
             )
             detected.append(
                 DetectedBox(
-                    label=labels[idx],
+                    label=label_name,
                     box_xyxy=norm_box,
                     score=float(score),
                 )
@@ -195,6 +209,53 @@ class AutoPromptResult:
     prompts: list[ObjectPromptItem]
     needs_manual_prompts: bool
     provenance: list[ModelProvenance]
+
+
+def _box_overlap_metrics(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> tuple[float, float]:
+    """Return ``(iou, max_ioa)`` for two normalized ``(x1, y1, x2, y2)`` boxes."""
+    ix1 = max(a[0], b[0])
+    iy1 = max(a[1], b[1])
+    ix2 = min(a[2], b[2])
+    iy2 = min(a[3], b[3])
+    iw = max(0.0, ix2 - ix1)
+    ih = max(0.0, iy2 - iy1)
+    inter = iw * ih
+    if inter <= 0.0:
+        return 0.0, 0.0
+    area_a = max(1e-9, (a[2] - a[0]) * (a[3] - a[1]))
+    area_b = max(1e-9, (b[2] - b[0]) * (b[3] - b[1]))
+    iou = inter / max(1e-9, area_a + area_b - inter)
+    max_ioa = max(inter / area_a, inter / area_b)
+    return iou, max_ioa
+
+
+def _suppress_overlapping_candidates(
+    best_by_label: dict[str, tuple[int, DetectedBox]],
+    *,
+    iou_threshold: float = 0.45,
+    ioa_threshold: float = 0.65,
+) -> list[tuple[str, int, DetectedBox]]:
+    """Keep highest-scoring non-duplicate detections across labels."""
+    ranked = sorted(
+        ((name, frame_idx, box) for name, (frame_idx, box) in best_by_label.items()),
+        key=lambda item: item[2].score,
+        reverse=True,
+    )
+    kept: list[tuple[str, int, DetectedBox]] = []
+    for name, frame_idx, box in ranked:
+        duplicate = False
+        for _, _, prev_box in kept:
+            iou, max_ioa = _box_overlap_metrics(box.box_xyxy, prev_box.box_xyxy)
+            if iou >= iou_threshold or max_ioa >= ioa_threshold:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append((name, frame_idx, box))
+    kept.sort(key=lambda item: item[0])
+    return kept
 
 
 def detect_auto_prompts(
@@ -242,16 +303,25 @@ def detect_auto_prompts(
             if prev is None or box.score > prev[1].score:
                 best_by_label[norm_name] = (frame_idx, box)
 
+    # Suppress cross-label duplicates (e.g. a single box matching both dripper and paper_filter).
+    filtered = _suppress_overlapping_candidates(best_by_label)
+    kept_names = {name for name, _, _ in filtered}
+
     prompts: list[ObjectPromptItem] = []
-    for norm_name, (frame_idx, box) in sorted(best_by_label.items()):
+    for norm_name, frame_idx, box in filtered:
         x1, y1, x2, y2 = box.box_xyxy
         if x2 <= x1 or y2 <= y1:
             continue
+        # In pour-over videos, the white paper filter cone defines the dripper rim when
+        # no separate dripper box survived overlap suppression.
+        final_label = (
+            "dripper" if norm_name == "paper_filter" and "dripper" not in kept_names else norm_name
+        )
         cx = round(max(0.0, min(1.0, (x1 + x2) / 2.0)), 4)
         cy = round(max(0.0, min(1.0, (y1 + y2) / 2.0)), 4)
         prompts.append(
             ObjectPromptItem(
-                label=norm_name,
+                label=final_label,
                 frame=frame_idx,
                 points=[PromptPoint(x=cx, y=cy, positive=True)],
                 box=[round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4)],

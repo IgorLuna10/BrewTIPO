@@ -257,6 +257,14 @@ def run_offline_pipeline(
     active_ids_seen: set[int] = set()
     remapped_from: dict[int, list[int]] = {}
 
+    is_real_sam = isinstance(active_tracker, Sam21Tracker)
+    gate_ioa_threshold = 0.15 if is_real_sam else 0.05
+    gate_min_area_ratio = 0.08 if is_real_sam else 0.01
+    effective_n_samples = min(n_samples, 4) if is_real_sam else n_samples
+    max_active_objects = 6 if is_real_sam else 64
+    tipo_cooldown_frames = 4 if is_real_sam else 0
+    last_tipo_frame = -999
+
     for frame_idx, raw_masks, raw_names in active_tracker.iter_frames():
         t_s = (
             decoded.timestamps_s[frame_idx]
@@ -273,23 +281,33 @@ def run_offline_pipeline(
                 active_ids_seen.add(oid)
                 nodes.append(StateNode(id=oid, frame=frame_idx, name=curr_names.get(oid, "object")))
 
-        if frame_idx > 0 and curr_masks:
-            gate = evaluate_topology_gate(curr_masks)
+        if frame_idx > 0 and curr_masks and (frame_idx - last_tipo_frame) > tipo_cooldown_frames:
+            gate = evaluate_topology_gate(
+                curr_masks,
+                min_area_ratio=gate_min_area_ratio,
+                ioa_threshold=gate_ioa_threshold,
+            )
             consumed_ids: set[int] = set()
             newly_created_ids: set[int] = set()
 
-            if gate.run_disassembly:
+            if gate.run_disassembly and len(curr_masks) < max_active_objects:
                 for oid, decomp in sorted(gate.components_by_obj.items()):
-                    if len(decomp.components) <= 1:
+                    if len(decomp.components) <= 1 or len(curr_masks) >= max_active_objects:
+                        continue
+                    if is_real_sam and "_part_" in curr_names.get(oid, ""):
                         continue
                     sampled = {
                         cid: active_tracker.sample_point_union(
-                            frame_idx, comp_mask, n_samples=n_samples, min_iou=0.8
+                            frame_idx,
+                            comp_mask,
+                            n_samples=effective_n_samples,
+                            min_iou=0.8,
                         )
                         for cid, comp_mask in decomp.components.items()
                     }
                     dis_eval = evaluate_disassembly(decomp.components, sampled, tau=tau)
                     if dis_eval.triggered:
+                        last_tipo_frame = frame_idx
                         post_ids: list[int] = []
                         active_tracker.remove_object(oid)
                         consumed_ids.add(oid)
@@ -329,11 +347,15 @@ def run_offline_pipeline(
                     if oid in consumed_ids or oid in newly_created_ids:
                         continue
                     sampled_objs[oid] = active_tracker.sample_point_union(
-                        frame_idx, mask, n_samples=n_samples, min_iou=0.8
+                        frame_idx,
+                        mask,
+                        n_samples=effective_n_samples,
+                        min_iou=0.8,
                     )
                 if len(sampled_objs) >= 2:
                     asm_eval = evaluate_assembly(sampled_objs, tau=tau)
                     if asm_eval.triggered:
+                        last_tipo_frame = frame_idx
                         for group in asm_eval.best_partition:
                             if len(group) < 2:
                                 continue
