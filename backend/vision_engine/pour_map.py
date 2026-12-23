@@ -39,6 +39,7 @@ from schema.brew_graph import (
 )
 
 from .dripper_detector import (
+    AutoPaperBedLocalizer,
     DripperLocalization,
     DripperLocalizer,
     RfDetrOnnxLocalizer,
@@ -339,8 +340,10 @@ def _sample_probe_frames(
 
         frames: list[np.ndarray] = []
         if dur_s > 2.0:
-            # Sample across 12%..78% so dosing at t=0 and close-up pan at end don't dominate.
-            targets = np.linspace(dur_s * 0.12, dur_s * 0.78, num_samples)
+            # Include t=0.0 (calm dry-grounds setup on top-down brews) plus 10%..78% mid-brew.
+            targets = np.concatenate(
+                ([0.0], np.linspace(dur_s * 0.10, dur_s * 0.78, max(2, num_samples - 1)))
+            )
             for t_sec in targets:
                 try:
                     container.seek(int(t_sec * av.time_base), any_frame=False, backward=True)
@@ -458,13 +461,13 @@ def _build_landing_prior(
     r_tip = float(np.hypot((tip_x - c_roi) / max(1.0, bed_rx), (tip_y - c_roi) / max(1.0, bed_ry)))
     if r_tip <= 1.15:
         land_x = tip_x + ux * (0.28 * bed_rx)
-        land_y = tip_y + max(0.0, uy) * (0.16 * bed_ry) + 0.14 * bed_ry
+        land_y = tip_y + uy * (0.20 * bed_ry) + 0.06 * bed_ry
         sig_x = 0.58 * bed_rx
         sig_y = 0.62 * bed_ry
         floor_w = 0.20
     else:
         land_x = tip_x + ux * (0.55 * bed_rx)
-        land_y = tip_y + max(0.25, uy) * (0.55 * bed_ry) + 0.35 * bed_ry
+        land_y = tip_y + uy * (0.45 * bed_ry) + 0.20 * bed_ry
         sig_x = 0.72 * bed_rx
         sig_y = 0.85 * bed_ry
         floor_w = 0.28
@@ -568,26 +571,39 @@ def analyze_pour_map(
             localizer_name=active_localizer.name,
             licence=active_localizer.licence,
         )
-    # Free probe RGB frames immediately before streaming pass.
+    # Localize on the first decoded frame if clear (critical for handheld top-down videos where
+    # the camera shifts 60-120px between t=0 and mid-brew!), else fall back to best probe frame.
+    init_frame0 = probe_frames[0] if probe_frames else None
     del probe_frames
 
     cx = loc.cone_center[0] * w
     cy = loc.cone_center[1] * h
     cone_rx = max(14.0, loc.cone_radii[0] * w)
     cone_ry = max(14.0, loc.cone_radii[1] * h)
+    if init_frame0 is not None and isinstance(active_localizer, AutoPaperBedLocalizer):
+        loc0 = active_localizer.localize([init_frame0])
+        if loc0 is not None and loc0.confidence >= 0.60:
+            cx = loc0.cone_center[0] * w
+            cy = loc0.cone_center[1] * h
+            cone_rx = max(14.0, max(cone_rx, loc0.cone_radii[0] * w))
+            cone_ry = max(14.0, max(cone_ry, loc0.cone_radii[1] * h))
+    del init_frame0
 
-    roi_size = 160
+    # Adaptive ROI size chosen strictly from even optimal DFT sizes (160, 192, 240, 256);
+    # cv2.phaseCorrelate drifts +0.5px/frame when getOptimalDFTSize(n) is odd (e.g. 224->225).
+    raw_roi = max(cone_rx, cone_ry) * 3.6
+    roi_size = next((sz for sz in (160, 192, 240, 256) if sz >= raw_roi), 256)
     c_roi = roi_size / 2.0
     hann = cv2.createHanningWindow((roi_size, roi_size), cv2.CV_32F)
     yy, xx = np.ogrid[:roi_size, :roi_size]
 
-    # Pass 1: Stream-decode at target_fps, storing ONLY 160x160 gray patches + calm RGB reservoir!
+    # Pass 1: Stream-decode at target_fps, storing ONLY grayscale patches + calm RGB reservoir!
     _report(0.12, "stabilizing_dripper")
     patches_p1: list[np.ndarray] = []
     centers_p1: list[tuple[float, float]] = []
     timestamps_s: list[float] = []
     diffs_p1: list[float] = []
-    # Max-heap (negated diff) keeping the 28 calmest RGB patches (~2.1 MB RAM total!)
+    # Max-heap (negated diff) keeping the 28 calmest RGB patches (~2-5 MB RAM total!)
     calm_rgb_heap: list[tuple[float, int, np.ndarray]] = []
     calm_reservoir_size = 28
 
@@ -638,7 +654,6 @@ def analyze_pour_map(
                         lost_streak = 0
                     else:
                         lost_streak += 1
-                        # Hybrid single-frame neural drift recovery when RF-DETR ONNX is active.
                         if lost_streak >= drift_lost_limit and isinstance(
                             active_localizer, RfDetrOnnxLocalizer
                         ):
@@ -793,7 +808,8 @@ def analyze_pour_map(
         outer_mask = rim_mask
 
     ref_rim = ref_patch[rim_mask]
-    ref_rim_z = ref_rim - ref_rim.mean()
+    ref_rim_mean = float(ref_rim.mean())
+    ref_rim_z = ref_rim - ref_rim_mean
     ref_rim_norm = float(np.linalg.norm(ref_rim_z)) + 1e-6
     ref_out = ref_patch[outer_mask]
     ref_out_z = ref_out - ref_out.mean()
@@ -816,31 +832,72 @@ def analyze_pour_map(
         (((xx - c_roi) / (bed_rx * 1.40)) ** 2 + ((yy - c_roi) / (bed_ry * 1.40)) ** 2) >= 1.0
     )
 
+    # Pre-check static-reference lock coverage across the brew so stable-angle cameras keep
+    # strict dosing/swirl rejection, while rotating handheld top-down POVs automatically
+    # enable the rotation-invariant rolling background ring lock.
+    static_locked_flags = np.zeros(total_frames, dtype=bool)
+    rim_means = np.zeros(total_frames, dtype=np.float32)
+    for idx, patch in enumerate(patches):
+        pf = patch.astype(np.float32)
+        cur_rim = pf[rim_mask]
+        cur_rim_mean = float(cur_rim.mean())
+        rim_means[idx] = cur_rim_mean
+        cur_rim_z = cur_rim - cur_rim_mean
+        cur_rim_norm = float(np.linalg.norm(cur_rim_z)) + 1e-6
+        rim_ncc = float(np.dot(cur_rim_z, ref_rim_z) / (cur_rim_norm * ref_rim_norm + 1e-6))
+
+        cur_out = pf[outer_mask]
+        cur_out_z = cur_out - cur_out.mean()
+        cur_out_norm = float(np.linalg.norm(cur_out_z)) + 1e-6
+        out_ncc = float(np.dot(cur_out_z, ref_out_z) / (cur_out_norm * ref_out_norm + 1e-6))
+
+        outer_change = float(np.mean(np.abs(ref_patch[outer_mask] - cur_out) > 22.0))
+        outer_dark_change = float(np.mean((ref_patch[outer_mask] - cur_out) > 22.0))
+        static_locked_flags[idx] = (
+            rim_ncc >= 0.50
+            and out_ncc >= 0.55
+            and (rim_ncc >= 0.62 or out_ncc >= 0.72)
+            and outer_change <= 0.46
+            and outer_dark_change <= 0.28
+        )
+
+    allow_rolling_lock = float(np.mean(static_locked_flags)) < 0.45
+
     for idx, patch in enumerate(patches):
         t_s = timestamps_s[idx]
         pf = patch.astype(np.float32)
+        static_locked = bool(static_locked_flags[idx])
 
-        cur_rim = pf[rim_mask]
-        cur_rim_z = cur_rim - cur_rim.mean()
-        rim_ncc = float(
-            np.dot(cur_rim_z, ref_rim_z) / (float(np.linalg.norm(cur_rim_z)) * ref_rim_norm + 1e-6)
-        )
-        cur_out = pf[outer_mask]
-        cur_out_z = cur_out - cur_out.mean()
-        out_ncc = float(
-            np.dot(cur_out_z, ref_out_z) / (float(np.linalg.norm(cur_out_z)) * ref_out_norm + 1e-6)
-        )
-        outer_change = float(np.mean(np.abs(ref_patch[outer_mask] - pf[outer_mask]) > 22.0))
-        # Distinguish hands/dosing/pan darkening the paper collar from hot steam brightening it.
-        outer_dark_change = float(np.mean((ref_patch[outer_mask] - pf[outer_mask]) > 22.0))
+        rolling_locked = False
+        if allow_rolling_lock and not static_locked and idx >= lag_k:
+            cur_rim = pf[rim_mask]
+            cur_rim_z = cur_rim - float(rim_means[idx])
+            cur_rim_norm = float(np.linalg.norm(cur_rim_z)) + 1e-6
+            cur_out = pf[outer_mask]
+            cur_out_z = cur_out - cur_out.mean()
+            cur_out_norm = float(np.linalg.norm(cur_out_z)) + 1e-6
 
-        is_locked = (
-            rim_ncc >= 0.48
-            and out_ncc >= 0.72
-            and (rim_ncc + out_ncc) >= 1.32
-            and outer_change <= 0.44
-            and outer_dark_change <= 0.28
-        )
+            bg_rim = bg_patch[rim_mask]
+            bg_rim_z = bg_rim - bg_rim.mean()
+            bg_rim_ncc = float(
+                np.dot(cur_rim_z, bg_rim_z)
+                / (cur_rim_norm * (float(np.linalg.norm(bg_rim_z)) + 1e-6))
+            )
+            bg_out = bg_patch[outer_mask]
+            bg_out_z = bg_out - bg_out.mean()
+            bg_out_ncc = float(
+                np.dot(cur_out_z, bg_out_z)
+                / (cur_out_norm * (float(np.linalg.norm(bg_out_z)) + 1e-6))
+            )
+            collar_intact = float(rim_means[idx]) >= ref_rim_mean - 36.0
+            rolling_locked = (
+                collar_intact
+                and bg_rim_ncc >= 0.76
+                and bg_out_ncc >= 0.83
+                and float(np.mean((bg_out - cur_out) > 28.0)) <= 0.18
+            )
+
+        is_locked = static_locked or rolling_locked
         valid_lock[idx] = is_locked
 
         spout_mask = np.zeros_like(impact_mask, dtype=bool)
@@ -848,14 +905,16 @@ def analyze_pour_map(
             prev_pf = patches[idx - lag_k].astype(np.float32)
             diff_gate = cv2.absdiff(patch, patches[idx - lag_k]).astype(np.float32)
             diff_loc = cv2.absdiff(patch, patches[idx - lag_loc]).astype(np.float32)
-            # Median rim error ignores the narrow gooseneck spout crossing ~10% of the paper rim.
+            # Median rim/outer error ignores the narrow gooseneck spout crossing ~10% of the rim.
             rim_err = float(np.median(diff_gate[rim_mask]))
+            outer_err = float(np.median(diff_gate[outer_mask]))
 
+            collar_ref = ref_patch if static_locked else bg_patch
             spout_mask, tip_info = _detect_spout_and_tip(
                 pf,
                 prev_pf,
                 bg_patch,
-                ref_patch,
+                collar_ref,
                 impact_mask,
                 search_collar,
                 outer_entry_ring,
@@ -885,7 +944,16 @@ def analyze_pour_map(
             )
             max_imp = float(impact_map.max())
 
-            if rim_err < 5.5 and max_bed >= 10.5 and max_bed > rim_err * 3.0 and max_imp > 0.0:
+            snr_mult = 3.0 if static_locked else 4.2
+            min_bed_thr = 10.5 if static_locked else 17.5
+            if (
+                rim_err < 5.5
+                and outer_err < 5.0
+                and max_bed >= min_bed_thr
+                and max_bed > rim_err * snr_mult
+                and max_bed > outer_err * 3.5
+                and max_imp > 0.0
+            ):
                 thresh = max(8.0, max_imp * 0.72)
                 hot = (impact_map >= thresh) & clean_bed_mask
                 hy, hx = np.where(hot)
@@ -927,12 +995,17 @@ def analyze_pour_map(
             else:
                 groups.append([s])
 
+        min_peak_strength = 2.0 if allow_rolling_lock else 1.5
         valid_groups = [
             g
             for g in groups
             if (g[-1].t_s - g[0].t_s) >= 1.8
             and len(g) >= min_samples
-            and max(s.strength for s in g) >= 1.5
+            and max(s.strength for s in g) >= min_peak_strength
+            and (
+                not allow_rolling_lock
+                or (len(g) / max(1.0, (g[-1].t_s - g[0].t_s) * actual_fps)) >= 0.48
+            )
         ]
 
         for gi, g in enumerate(valid_groups):

@@ -56,6 +56,7 @@ class DripperLocalization:
     licence: str = "Apache-2.0"
     bed_center: tuple[float, float] | None = None
     bed_radii: tuple[float, float] | None = None
+    source_frame_idx: int = 0
 
 
 class DripperLocalizer(Protocol):
@@ -143,19 +144,24 @@ def segment_true_coffee_bed(
     luma = cv2.cvtColor(ref_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
     r_ch = ref_rgb[:, :, 0].astype(np.float32)
     b_ch = ref_rgb[:, :, 2].astype(np.float32)
-    warmth = r_ch - b_ch  # Wet coffee grounds/crema have warm R > B vs cool white paper shadows.
+    warmth = r_ch - b_ch  # Wet coffee grounds & tan crema have warm R > B vs cool white paper.
 
-    paper_luma = float(np.percentile(luma[cone_mask], 85))
-    bed_score = np.clip((paper_luma - luma) / 60.0, 0.0, 1.5) * np.clip(
-        (warmth - 8.0) / 35.0, 0.0, 1.5
+    paper_luma = float(np.percentile(luma[cone_mask], 88))
+    dark_warm = np.clip((paper_luma - luma) / 55.0, 0.0, 1.5) * np.clip(
+        (warmth - 8.0) / 32.0, 0.0, 1.5
     )
+    # Also capture bright warm tan crema/foam in top-down foamy beds where R >> B even at high luma.
+    crema_warm = np.clip((warmth - 18.0) / 28.0, 0.0, 1.3) * np.clip(
+        (paper_luma - luma + 22.0) / 65.0, 0.0, 1.0
+    )
+    bed_score = np.maximum(dark_warm, crema_warm)
     bed_score = cv2.GaussianBlur(bed_score, (7, 7), 0) * cone_mask.astype(np.float32)
 
     pos = bed_score[bed_score > 0.15]
     if len(pos) < 30:
         return fallback, 0.40
 
-    thr = max(0.25, float(np.percentile(pos, 35)))
+    thr = max(0.24, float(np.percentile(pos, 32)))
     bed_bin = ((bed_score >= thr) & cone_mask).astype(np.uint8)
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(bed_bin)
     if num_labels <= 1:
@@ -169,7 +175,7 @@ def segment_true_coffee_bed(
 
     # Expand slightly (~1.08x) so full-slurry perimeter during later pours fits cleanly.
     min_scale = 0.42 if profile == GeometryProfile.CONICAL else 0.55
-    max_scale = 0.85 if profile == GeometryProfile.CONICAL else 0.92
+    max_scale = 0.88 if profile == GeometryProfile.CONICAL else 0.94
     bed_rx = float(np.clip(fit.rx * 1.08, cone_rx * min_scale, cone_rx * max_scale))
     bed_ry = float(np.clip(fit.ry * 1.08, cone_ry * min_scale, cone_ry * max_scale))
 
@@ -376,16 +382,7 @@ class AutoPaperBedLocalizer:
     name = "auto_bed"
     licence = "Apache-2.0"
 
-    def localize(self, frames: Sequence[np.ndarray]) -> DripperLocalization | None:
-        if not frames:
-            return None
-
-        # Use median across a small set of sampled frames to suppress moving hands/kettle.
-        sample_count = min(len(frames), 12)
-        indices = np.linspace(0, len(frames) - 1, sample_count, dtype=int)
-        ref = np.median(np.stack([frames[int(i)] for i in indices], axis=0), axis=0).astype(
-            np.uint8
-        )
+    def _score_frame(self, ref: np.ndarray) -> tuple[float, float, float, float, int, int] | None:
         h, w = ref.shape[:2]
         if h < 48 or w < 48:
             return None
@@ -401,25 +398,26 @@ class AutoPaperBedLocalizer:
         g_ch = small[:, :, 1].astype(np.float32)
         b_ch = small[:, :, 2].astype(np.float32)
         sat = np.maximum(np.maximum(r_ch, g_ch), b_ch) - np.minimum(np.minimum(r_ch, g_ch), b_ch)
-        warmth = np.clip((r_ch - b_ch) / 40.0, 0.0, 1.5)
+        rb_diff = r_ch - b_ch
+        warmth = np.clip(rb_diff / 40.0, 0.0, 1.5)
 
-        # Paper filter ring = bright + relatively low saturation (white/cream).
+        # Paper filter ring = bright + low saturation (works in daylight & warm indoor bulbs).
         paper_map = np.clip((luma - 105.0) / 85.0, 0.0, 1.5) * np.clip(
-            (75.0 - sat) / 60.0, 0.2, 1.0
+            (80.0 - sat) / 60.0, 0.2, 1.0
         )
-        # Coffee bed = dark + warm brown (R > B).
+        # Coffee bed = dark + warm brown (R > B). Strictly excludes bright tan countertops!
         bed_map = np.clip((145.0 - luma) / 90.0, 0.0, 1.5) * np.clip(warmth, 0.15, 1.5)
 
         # Central workspace prior (brewers keep the dripper near the middle of the frame).
         yy, xx = np.ogrid[:sh, :sw]
         center_prior = np.exp(
-            -(((xx / sw - 0.5) / 0.24) ** 2 + ((yy / sh - 0.5) / 0.26) ** 2)
+            -(((xx / sw - 0.5) / 0.26) ** 2 + ((yy / sh - 0.5) / 0.28) ** 2)
         ).astype(np.float32)
 
         best_score = -1.0
         best_cx, best_cy, best_r = sw * 0.5, sh * 0.5, min(sw, sh) * 0.14
 
-        for rad_frac in (0.09, 0.12, 0.15, 0.18, 0.22):
+        for rad_frac in (0.09, 0.12, 0.15, 0.19, 0.23, 0.28):
             r_px = max(5, int(round(min(sw, sh) * rad_frac)))
             ky, kx = np.ogrid[-r_px : r_px + 1, -r_px : r_px + 1]
             disk = (kx * kx + ky * ky <= r_px * r_px).astype(np.float32)
@@ -429,8 +427,8 @@ class AutoPaperBedLocalizer:
             oy, ox = np.ogrid[-r_out : r_out + 1, -r_out : r_out + 1]
             dist2 = ox * ox + oy * oy
             ring_base = (dist2 >= (r_px * 1.05) ** 2) & (dist2 <= r_out * r_out)
-            # Require bright paper filter on ALL 4 sides (top/bottom/left/right) so a
-            # glass server sitting underneath the dripper can never mimic the coffee bed!
+            # Require bright white/cool paper filter on ALL 4 sides (top/bottom/left/right) so
+            # glass servers or tan countertops can never mimic the coffee bed!
             q_masks = (
                 ring_base & (oy < 0),  # top arc
                 ring_base & (oy > 0),  # bottom arc
@@ -442,7 +440,6 @@ class AutoPaperBedLocalizer:
                 qf = qm.astype(np.float32)
                 qf /= max(1.0, float(qf.sum()))
                 q_resps.append(cv2.filter2D(paper_map, cv2.CV_32F, qf))
-            # Geometric-like surround score: every side must see bright paper collar!
             surround_paper = np.minimum(
                 np.minimum(q_resps[0], q_resps[1]),
                 np.minimum(q_resps[2], q_resps[3]),
@@ -450,11 +447,9 @@ class AutoPaperBedLocalizer:
             mean_paper = 0.25 * (q_resps[0] + q_resps[1] + q_resps[2] + q_resps[3])
 
             bed_resp = cv2.filter2D(bed_map, cv2.CV_32F, disk)
-            # Combine: dark warm coffee bed surrounded 360° by bright paper filter near center.
             score_map = bed_resp * (surround_paper * 0.75 + mean_paper * 0.25) * center_prior
-            # Exclude image borders so partial edge shadows can't win.
-            margin_x = max(2, int(sw * 0.18))
-            margin_y = max(2, int(sh * 0.16))
+            margin_x = max(2, int(sw * 0.16))
+            margin_y = max(2, int(sh * 0.14))
             interior = score_map[margin_y : sh - margin_y, margin_x : sw - margin_x]
             if interior.size == 0:
                 continue
@@ -466,7 +461,26 @@ class AutoPaperBedLocalizer:
                 best_cy = float(iy + margin_y)
                 best_r = float(r_px)
 
-        if best_score < 0.04:
+        return best_score, best_cx, best_cy, best_r, sw, sh
+
+    def localize(self, frames: Sequence[np.ndarray]) -> DripperLocalization | None:
+        if not frames:
+            return None
+
+        # Score individual sharp frames (never blur moving handheld frames with unaligned median!)
+        sample_count = min(len(frames), 12)
+        indices = np.linspace(0, len(frames) - 1, sample_count, dtype=int)
+        best_overall: tuple[float, float, float, float, int, int, int] | None = None
+        for idx_arr in indices:
+            fi = int(idx_arr)
+            scored = self._score_frame(frames[fi])
+            if scored is None:
+                continue
+            sc, cx_s, cy_s, r_s, sw, sh = scored
+            if best_overall is None or sc > best_overall[0]:
+                best_overall = (sc, cx_s, cy_s, r_s, sw, sh, fi)
+
+        if best_overall is None or best_overall[0] < 0.04:
             # Clean central fallback when scene has very low contrast (e.g., synthetic tests).
             return DripperLocalization(
                 cone_center=(0.5, 0.5),
@@ -475,11 +489,13 @@ class AutoPaperBedLocalizer:
                 confidence=0.35,
                 localizer_name=self.name,
                 licence=self.licence,
+                source_frame_idx=0,
             )
 
-        # Convert back to normalized [0, 1] coordinates; cone rim is ~1.35x inner bed radius.
-        cone_rx = float(np.clip((best_r * 1.38) / sw, 0.055, 0.22))
-        cone_ry = float(np.clip((best_r * 1.38) / sh, 0.065, 0.26))
+        best_score, best_cx, best_cy, best_r, sw, sh, best_fi = best_overall
+        # Convert back to normalized [0, 1] coordinates; cone rim is ~1.38x inner bed radius.
+        cone_rx = float(np.clip((best_r * 1.38) / sw, 0.055, 0.30))
+        cone_ry = float(np.clip((best_r * 1.38) / sh, 0.065, 0.36))
         cx_n = float(np.clip(best_cx / sw, 0.15, 0.85))
         cy_n = float(np.clip(best_cy / sh, 0.15, 0.85))
         conf = float(np.clip(0.55 + best_score * 0.6, 0.55, 0.94))
@@ -490,6 +506,7 @@ class AutoPaperBedLocalizer:
             confidence=conf,
             localizer_name=self.name,
             licence=self.licence,
+            source_frame_idx=best_fi,
         )
 
 
