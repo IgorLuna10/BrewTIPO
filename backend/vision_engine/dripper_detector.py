@@ -135,11 +135,15 @@ def segment_true_coffee_bed(
 
     yy, xx = np.ogrid[:roi, :roi]
     # Search inside upper/mid cone interior (avoiding dark ceramic base below filter lip).
-    search_rx = max(10.0, cone_rx * 0.90)
-    search_ry = max(10.0, cone_ry * 0.85)
+    search_rx = max(10.0, cone_rx * 0.92)
+    search_ry = max(10.0, cone_ry * 0.90)
     cone_mask = (((xx - c) / search_rx) ** 2 + ((yy - c) / search_ry) ** 2) <= 1.0
     if int(np.count_nonzero(cone_mask)) < 40:
         return fallback, 0.35
+
+    collar_ring = (
+        (((xx - c) / (cone_rx * 1.15)) ** 2 + ((yy - c) / (cone_ry * 1.15)) ** 2) <= 1.0
+    ) & ((((xx - c) / (cone_rx * 0.84)) ** 2 + ((yy - c) / (cone_ry * 0.84)) ** 2) >= 1.0)
 
     luma = cv2.cvtColor(ref_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
     r_ch = ref_rgb[:, :, 0].astype(np.float32)
@@ -147,22 +151,34 @@ def segment_true_coffee_bed(
     warmth = r_ch - b_ch  # Wet coffee grounds & tan crema have warm R > B vs cool white paper.
 
     paper_luma = float(np.percentile(luma[cone_mask], 88))
+    if int(np.count_nonzero(collar_ring)) >= 20:
+        paper_luma = max(paper_luma, float(np.percentile(luma[collar_ring], 78)))
+        paper_warmth = float(np.percentile(warmth[collar_ring], 35))
+    else:
+        paper_warmth = float(np.percentile(warmth[cone_mask], 15))
+
     dark_warm = np.clip((paper_luma - luma) / 55.0, 0.0, 1.5) * np.clip(
         (warmth - 8.0) / 32.0, 0.0, 1.5
     )
     # Also capture bright warm tan crema/foam in top-down foamy beds where R >> B even at high luma.
-    crema_warm = np.clip((warmth - 18.0) / 28.0, 0.0, 1.3) * np.clip(
-        (paper_luma - luma + 22.0) / 65.0, 0.0, 1.0
+    crema_warm = np.clip((warmth - 18.0) / 26.0, 0.0, 1.35) * np.clip(
+        (paper_luma - luma + 28.0) / 68.0, 0.0, 1.0
     )
-    bed_score = np.maximum(dark_warm, crema_warm)
+    # Relative chroma contrast captures full 360-deg bed edge inside tinted drippers (e.g. Origami).
+    chroma_contrast = np.clip((warmth - paper_warmth - 14.0) / 22.0, 0.0, 1.45) * np.clip(
+        (paper_luma - luma + 35.0) / 72.0, 0.0, 1.0
+    )
+    bed_score = np.maximum(np.maximum(dark_warm, crema_warm), chroma_contrast)
     bed_score = cv2.GaussianBlur(bed_score, (7, 7), 0) * cone_mask.astype(np.float32)
 
     pos = bed_score[bed_score > 0.15]
     if len(pos) < 30:
         return fallback, 0.40
 
-    thr = max(0.24, float(np.percentile(pos, 32)))
+    thr = max(0.22, float(np.percentile(pos, 14)))
     bed_bin = ((bed_score >= thr) & cone_mask).astype(np.uint8)
+    close_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    bed_bin = cv2.morphologyEx(bed_bin, cv2.MORPH_CLOSE, close_k)
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(bed_bin)
     if num_labels <= 1:
         return fallback, 0.40
@@ -173,11 +189,18 @@ def segment_true_coffee_bed(
     if fit is None:
         return fallback, 0.40
 
-    # Expand slightly (~1.08x) so full-slurry perimeter during later pours fits cleanly.
+    # Expand slightly (~1.06x) so full-slurry perimeter during later pours fits cleanly.
     min_scale = 0.42 if profile == GeometryProfile.CONICAL else 0.55
     max_scale = 0.88 if profile == GeometryProfile.CONICAL else 0.94
-    bed_rx = float(np.clip(fit.rx * 1.08, cone_rx * min_scale, cone_rx * max_scale))
-    bed_ry = float(np.clip(fit.ry * 1.08, cone_ry * min_scale, cone_ry * max_scale))
+    bed_rx = float(np.clip(fit.rx * 1.06, cone_rx * min_scale, cone_rx * max_scale))
+    bed_ry = float(np.clip(fit.ry * 1.06, cone_ry * min_scale, cone_ry * max_scale))
+
+    # Projective consistency: a horizontal circular slurry shares viewing pitch with the cone rim,
+    # preventing foamy or shaded edges from squashing bed_ry below the cone's perspective aspect.
+    cone_aspect = cone_ry / max(1.0, cone_rx)
+    min_expected_ry = bed_rx * 0.90 * min(1.0, cone_aspect)
+    if bed_ry < min_expected_ry:
+        bed_ry = float(np.clip(min_expected_ry, cone_ry * min_scale, cone_ry * max_scale))
 
     # Clamp extreme shift to stay strictly inside the cone.
     max_dx = cone_rx * 0.45

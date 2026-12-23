@@ -377,7 +377,79 @@ def test_zero_lag_smoother_and_landing_prior() -> None:
     uniform = _build_landing_prior(None, xx, yy, 160, 80.0, 30.0, 30.0)
     assert float(uniform.min()) == 1.0 and float(uniform.max()) == 1.0
 
-    # When spout tip points left from right side, prior peaks ahead of tip inside bed.
+    # When spout tip points left from right side, prior peaks ahead of tip inside bed
+    # while staying high across the far left wall (no short-range rim lock).
     guided = _build_landing_prior((105.0, 78.0, -1.0, 0.0), xx, yy, 160, 80.0, 30.0, 30.0)
     assert 0.19 <= float(guided.min()) <= 0.30
     assert float(guided.max()) >= 0.98
+    assert float(guided[78, 56]) >= 0.85  # Far left side ahead of nozzle remains sensitive
+
+
+def test_circular_pour_with_lower_right_metallic_spout_tracks_full_circle(tmp_path: Path) -> None:
+    """Verify full 360-deg circular tracking on a foamy bed when a shiny silver/dark
+    gooseneck spout sweeps continuously from the lower-right (SE) with SE hand shadow.
+    """
+    from vision_engine.pour_map import analyze_pour_map
+
+    path = tmp_path / "spout_circle_foam.mp4"
+    fps = 15
+    width, height = 320, 240
+    total = int(fps * 6.0)
+    cx, cy = width // 2, height // 2
+
+    container = av.open(str(path), mode="w")
+    try:
+        stream: Any = container.add_stream("libx264", rate=fps)
+        stream.width = width
+        stream.height = height
+        stream.pix_fmt = "yuv420p"
+        stream.options = {"preset": "ultrafast", "crf": "18"}
+
+        yy, xx = np.ogrid[:height, :width]
+        bed_mask = (xx - cx) ** 2 + (yy - cy) ** 2 <= 38**2
+        # Subtle SE hand shadow gradient across lower-right half of the foamy bed
+        se_shadow = np.clip(((xx - cx) + (yy - cy)) / 70.0, 0.0, 1.0) * 26.0
+
+        for i in range(total):
+            t_s = i / float(fps)
+            frame = np.full((height, width, 3), (186, 152, 114), dtype=np.uint8)
+            # Cool white/cyan fluted dripper collar
+            cv2.circle(frame, (cx, cy), 64, (205, 228, 238), -1)
+            # Warm pale-cream foamy coffee bed with SE hand shadow
+            bed_f = np.full((height, width, 3), (195.0, 178.0, 146.0), dtype=np.float32)
+            bed_f -= se_shadow[..., None]
+            frame[bed_mask] = np.clip(bed_f[bed_mask], 0, 255).astype(np.uint8)
+
+            if 1.0 <= t_s <= 4.6:
+                theta = (t_s - 1.0) * 3.6  # ~2 full circular turns across NW, NE, SW, SE
+                # True water impact crater (warm dark brown punching into pale foam!)
+                r_hit = 18.0
+                hx = int(round(cx + r_hit * math.cos(theta)))
+                hy = int(round(cy + r_hit * math.sin(theta)))
+                cv2.circle(frame, (hx, hy), 6, (92, 62, 34), -1)
+                cv2.circle(frame, (hx, hy), 3, (140, 96, 54), -1)
+
+                # Metallic gooseneck spout ALWAYS entering from right/lower-right (SE)
+                tip_x = int(round(cx + 38 + 4 * math.cos(theta)))
+                tip_y = int(round(hy + 2))
+                hand_x = width - 1
+                hand_y = int(round(cy + 36 + 8 * math.sin(theta)))
+                # Dark underside + bright silver-gray achromatic top ridge
+                cv2.line(frame, (hand_x, hand_y), (tip_x, tip_y), (62, 66, 70), 8)
+                cv2.line(frame, (hand_x, hand_y - 2), (tip_x, tip_y - 2), (178, 182, 186), 3)
+
+            vf = av.VideoFrame.from_ndarray(frame, format="rgb24")
+            for pkt in stream.encode(vf):
+                container.mux(pkt)
+        for pkt in stream.encode():
+            container.mux(pkt)
+    finally:
+        container.close()
+
+    run_out = analyze_pour_map(path, target_fps=15.0, max_long_side=320)
+    res = run_out.result
+    assert len(res.episodes) == 1
+    assert res.evenness_score >= 65.0
+    assert res.quadrant_pct["NW"] >= 12.0
+    assert res.quadrant_pct["SW"] >= 12.0
+    assert res.quadrant_pct["SE"] <= 48.0
