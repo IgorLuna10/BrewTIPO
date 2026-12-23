@@ -1331,7 +1331,7 @@ def analyze_pour_map(
             and max(s.strength for s in g) >= min_peak_strength
             and (
                 not allow_rolling_lock
-                or (len(g) / max(1.0, (g[-1].t_s - g[0].t_s) * actual_fps)) >= 0.48
+                or (len(g) / max(1.0, (g[-1].t_s - g[0].t_s) * actual_fps)) >= 0.36
             )
         ]
 
